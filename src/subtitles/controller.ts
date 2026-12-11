@@ -515,7 +515,7 @@ export class SubtitleController {
     this.emit();
   }
 
-  async startAsr(): Promise<void> {
+  async startAsr(options: { keepLiveCaptions?: boolean; openPanel?: boolean } = {}): Promise<void> {
     if (!this.deps.transcribe) {
       throw new AppError('AUDIO_UNAVAILABLE', '语音识别接口尚未配置。');
     }
@@ -532,21 +532,29 @@ export class SubtitleController {
       throw new AppError('AUDIO_UNAVAILABLE', capability.message);
     }
     if (this.asrRunning) return;
-    this.teardownLiveCaptions();
+    if (!options.keepLiveCaptions) {
+      this.teardownLiveCaptions();
+    }
     this.cancelTranslation();
     this.restoreNativeModes();
     const session = this.ensureSession();
-    session.source = 'asr';
-    session.selectedTrackIndex = null;
-    session.trackModes = new Map();
-    session.cues = [];
+    if (!options.keepLiveCaptions) {
+      session.source = 'asr';
+      session.selectedTrackIndex = null;
+      session.trackModes = new Map();
+      session.cues = [];
+    }
     this.enabled = true;
-    this.panelOpen = true;
+    if (options.openPanel !== false) {
+      this.panelOpen = true;
+    }
     this.hideNativeTrackIfNeeded();
     this.asrRunning = true;
     this.translating = false;
     this.lastError = null;
-    this.lastMessage = '正在捕获音频：请播放视频。识别按约 4 秒分块并实时显示译文。';
+    this.lastMessage = options.keepLiveCaptions
+      ? '已同时开启页面字幕抓取与语音识别：播放视频即可实时翻译。'
+      : '正在捕获音频：请播放视频。识别按约 4 秒分块并实时显示译文。';
     this.asrGeneration += 1;
     const generation = this.asrGeneration;
     this.startSync();
@@ -607,11 +615,13 @@ export class SubtitleController {
     void this.stopAsr('视频播放结束，语音识别已停止。');
   };
 
-  private teardownAsr(): void {
+  private teardownAsr(preserveLiveCue = false): void {
     this.asrGeneration += 1;
     this.asrRunning = false;
-    this.liveAsrCue = null;
-    this.liveAsrAt = 0;
+    if (!preserveLiveCue) {
+      this.liveAsrCue = null;
+      this.liveAsrAt = 0;
+    }
     for (const requestId of this.requestIds) this.deps.cancel(requestId);
     this.requestIds.clear();
     const video = this.selectedVideo();
@@ -619,6 +629,51 @@ export class SubtitleController {
     const chunker = this.asrChunker;
     this.asrChunker = null;
     if (chunker) void chunker.stop().catch(() => undefined);
+  }
+
+  async quickToggleSubtitles(): Promise<void> {
+    if (this.enabled || this.asrRunning) {
+      await this.toggleEnabled(false);
+      return;
+    }
+    const video = this.selectedVideo();
+    if (!video) {
+      this.refreshVideos();
+    }
+    const activeVideo = this.selectedVideo();
+    if (!activeVideo) {
+      throw new AppError('NOT_FOUND', '当前页面未检测到可处理的视频。');
+    }
+    const canUseAsr = Boolean(
+      this.deps.transcribe &&
+        this.settings?.models.some((model) => model.enabled && model.protocol === 'openai-audio') &&
+        describeAudioCapability(activeVideo).canCapture,
+    );
+
+    if (this.hasLiveCaptionPlayer()) {
+      this.startLiveCaptions();
+      if (canUseAsr) {
+        void this.startAsr({ keepLiveCaptions: true, openPanel: false }).catch(() => {
+          // Keep live CC translation active even if captureStream is unavailable.
+        });
+      }
+      return;
+    }
+
+    const nativeLoaded = await this.tryLoadFirstNativeTrack();
+    if (nativeLoaded) {
+      this.panelOpen = false;
+      this.emit();
+      void this.startTranslation().catch(() => undefined);
+      return;
+    }
+
+    if (canUseAsr) {
+      await this.startAsr({ openPanel: false });
+      return;
+    }
+
+    await this.toggleEnabled(true);
   }
 
   private async processAsrChunk(chunk: AudioChunk, generation: number): Promise<void> {
@@ -794,6 +849,10 @@ export class SubtitleController {
     if (!session || session.source !== 'live') return;
     const text = this.readDomCaptionText();
     if (!text || text === this.lastLiveCaptionText) return;
+    if (this.asrRunning) {
+      // Live DOM captions are actively producing text; stop redundant ASR chunking.
+      this.teardownAsr(true);
+    }
     this.lastLiveCaptionText = text;
 
     const video = this.selectedVideo();
