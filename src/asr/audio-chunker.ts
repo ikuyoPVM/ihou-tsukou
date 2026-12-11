@@ -31,6 +31,7 @@ export class AudioChunker {
   private bufferedSamples = 0;
   private segmentStart = 0;
   private running = false;
+  private silentChunks = 0;
   private readonly targetRate: number;
 
   constructor(
@@ -84,6 +85,7 @@ export class AudioChunker {
       this.processor.onaudioprocess = (event) => this.handleAudio(event);
       this.bufferedSamples = 0;
       this.pcm = [];
+      this.silentChunks = 0;
       this.segmentStart = this.video.currentTime;
       this.running = true;
     } catch (error) {
@@ -163,7 +165,21 @@ export class AudioChunker {
     const startTime = this.segmentStart;
     this.segmentStart = endTime;
     if (endTime <= startTime) return;
-    if (computeRms(merged) < 0.0015) return;
+    if (computeRms(merged) < 0.0015) {
+      if (!this.video.paused && !this.video.muted) {
+        this.silentChunks += 1;
+        if (this.silentChunks === 2) {
+          this.options.onError?.(
+            new AppError(
+              'AUDIO_UNAVAILABLE',
+              '捕获到的音频为静音（YouTube 等站点可能限制 captureStream）。请改用“页面实时字幕（YouTube CC）”模式。',
+            ),
+          );
+        }
+      }
+      return;
+    }
+    this.silentChunks = 0;
     const wav = encodePcm16Wav(merged, this.targetRate);
     const buffer = wav.buffer.slice(wav.byteOffset, wav.byteOffset + wav.byteLength) as ArrayBuffer;
     try {

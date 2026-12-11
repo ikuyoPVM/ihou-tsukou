@@ -117,7 +117,7 @@ export function sanitizeSubtitleState(raw: unknown): SubtitleState {
       })
     : [];
   const modeValues = new Set(['translated', 'original', 'bilingual']);
-  const sourceValues = new Set(['native', 'file', 'asr']);
+  const sourceValues = new Set(['native', 'file', 'asr', 'live']);
   return {
     enabled: raw.enabled === true,
     panelOpen: raw.panelOpen === true,

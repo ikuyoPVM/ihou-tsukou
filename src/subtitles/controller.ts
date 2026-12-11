@@ -86,6 +86,11 @@ export class SubtitleController {
   private asrGeneration = 0;
   private liveAsrCue: SubtitleCue | null = null;
   private liveAsrAt = 0;
+  private liveCaptionObserver: MutationObserver | null = null;
+  private liveCaptionTimer: ReturnType<typeof setTimeout> | null = null;
+  private liveCaptionGeneration = 0;
+  private lastLiveCaptionText = '';
+  private liveCaptionCache = new Map<string, string>();
   private modelName: string | undefined;
   private lastError: AppErrorShape | null = null;
   private lastMessage: string | undefined;
@@ -228,6 +233,10 @@ export class SubtitleController {
     if (!session || session.cues.length === 0) {
       const loaded = await this.tryLoadFirstNativeTrack();
       if (!loaded) {
+        if (this.hasLiveCaptionPlayer()) {
+          this.startLiveCaptions();
+          return;
+        }
         this.panelOpen = true;
         if (!this.lastError) {
           this.lastError = {
@@ -251,6 +260,7 @@ export class SubtitleController {
       this.startSync();
       this.lastMessage = undefined;
     } else {
+      this.teardownLiveCaptions();
       this.teardownAsr();
       this.cancelTranslation();
       this.restoreNativeModes();
@@ -272,6 +282,7 @@ export class SubtitleController {
       throw new AppError('NOT_FOUND', '视频不存在或已被移除。');
     }
     if (videoId === this.selectedVideoId) return;
+    this.teardownLiveCaptions();
     this.teardownAsr();
     this.saveCurrentSession();
     this.cancelTranslation();
@@ -294,6 +305,7 @@ export class SubtitleController {
   async selectTrack(trackIndex: number): Promise<void> {
     const video = this.selectedVideo();
     if (!video) throw new AppError('NOT_FOUND', '请先选择视频。');
+    this.teardownLiveCaptions();
     this.teardownAsr();
     const track = video.textTracks?.[trackIndex];
     if (!track || (track.kind !== 'subtitles' && track.kind !== 'captions')) {
@@ -344,6 +356,7 @@ export class SubtitleController {
     }
     const extension = filename.toLowerCase().endsWith('.vtt') ? 'vtt' : 'srt';
     const parsed = parseSubtitles(content, extension);
+    this.teardownLiveCaptions();
     this.teardownAsr();
     this.cancelTranslation();
     this.restoreNativeModes();
@@ -519,6 +532,7 @@ export class SubtitleController {
       throw new AppError('AUDIO_UNAVAILABLE', capability.message);
     }
     if (this.asrRunning) return;
+    this.teardownLiveCaptions();
     this.cancelTranslation();
     this.restoreNativeModes();
     const session = this.ensureSession();
@@ -673,8 +687,181 @@ export class SubtitleController {
     }
   }
 
+  hasLiveCaptionPlayer(): boolean {
+    return Boolean(
+      this.doc.querySelector('.ytp-caption-window-container, .ytp-subtitles-button, .html5-video-player'),
+    );
+  }
+
+  startLiveCaptions(): void {
+    const video = this.selectedVideo();
+    if (!video) throw new AppError('NOT_FOUND', '请先选择视频。');
+    this.teardownAsr();
+    this.teardownLiveCaptions();
+    this.cancelTranslation();
+    this.restoreNativeModes();
+
+    const session = this.ensureSession();
+    session.source = 'live';
+    session.selectedTrackIndex = null;
+    session.trackModes = new Map();
+    session.cues = [];
+
+    // Automatically turn on YouTube's CC captions if currently off.
+    const ytCcButton = this.doc.querySelector<HTMLButtonElement>('.ytp-subtitles-button');
+    if (ytCcButton && ytCcButton.getAttribute('aria-pressed') === 'false') {
+      try {
+        ytCcButton.click();
+      } catch {
+        // Ignore if player rejects synthetic click.
+      }
+    }
+
+    this.hideYoutubeNativeCaptions(true);
+    this.enabled = true;
+    this.lastError = null;
+    this.lastMessage = '已开启页面实时字幕（YouTube CC）：播放视频时将自动抓取并翻译字幕。';
+    this.lastLiveCaptionText = '';
+    this.liveCaptionGeneration += 1;
+    const generation = this.liveCaptionGeneration;
+
+    const target =
+      this.doc.querySelector('.html5-video-player') ?? this.doc.body;
+    if (target) {
+      this.liveCaptionObserver = new MutationObserver(() => {
+        if (this.liveCaptionTimer !== null) clearTimeout(this.liveCaptionTimer);
+        this.liveCaptionTimer = setTimeout(() => {
+          this.liveCaptionTimer = null;
+          this.pollLiveCaption(generation);
+        }, 120);
+      });
+      this.liveCaptionObserver.observe(target, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+    }
+
+    this.startSync();
+    this.pollLiveCaption(generation);
+    this.emit();
+  }
+
+  private teardownLiveCaptions(): void {
+    this.liveCaptionGeneration += 1;
+    this.liveCaptionObserver?.disconnect();
+    this.liveCaptionObserver = null;
+    if (this.liveCaptionTimer !== null) {
+      clearTimeout(this.liveCaptionTimer);
+      this.liveCaptionTimer = null;
+    }
+    this.lastLiveCaptionText = '';
+    this.liveAsrCue = null;
+    this.liveAsrAt = 0;
+    this.hideYoutubeNativeCaptions(false);
+  }
+
+  private hideYoutubeNativeCaptions(hide: boolean): void {
+    if (!this.doc.body) return;
+    if (hide) {
+      if (!this.doc.getElementById('ihou-yt-caption-hide')) {
+        const style = this.doc.createElement('style');
+        style.id = 'ihou-yt-caption-hide';
+        style.textContent =
+          'body[data-ihou-hide-yt-captions="true"] .ytp-caption-window-container { opacity: 0 !important; pointer-events: none !important; }';
+        (this.doc.head ?? this.doc.documentElement).appendChild(style);
+      }
+      this.doc.body.setAttribute('data-ihou-hide-yt-captions', 'true');
+    } else {
+      this.doc.body.removeAttribute('data-ihou-hide-yt-captions');
+    }
+  }
+
+  private readDomCaptionText(): string {
+    const segments = this.doc.querySelectorAll('.ytp-caption-segment');
+    if (segments.length === 0) return '';
+    const parts: string[] = [];
+    for (const seg of segments) {
+      const text = (seg.textContent ?? '').replace(/\s+/g, ' ').trim();
+      if (text) parts.push(text);
+    }
+    return parts.join(' ').trim();
+  }
+
+  private pollLiveCaption(generation: number): void {
+    if (generation !== this.liveCaptionGeneration || !this.enabled) return;
+    const session = this.currentSession();
+    if (!session || session.source !== 'live') return;
+    const text = this.readDomCaptionText();
+    if (!text || text === this.lastLiveCaptionText) return;
+    this.lastLiveCaptionText = text;
+
+    const video = this.selectedVideo();
+    const nowTime = video?.currentTime ?? 0;
+    const cached = this.liveCaptionCache.get(text);
+    const cue: SubtitleCue = {
+      id: `live-${Date.now()}-${session.cues.length + 1}`,
+      start: nowTime,
+      end: nowTime + 6,
+      original: text,
+      ...(cached ? { translation: cached, status: 'translated' as const } : { status: 'pending' as const }),
+    };
+    session.cues.push(cue);
+    if (session.cues.length > 500) session.cues.splice(0, session.cues.length - 500);
+    this.liveAsrCue = cue;
+    this.liveAsrAt = Date.now();
+    this.syncOverlay(true);
+    this.emit();
+
+    if (cached) return;
+
+    const requestId = createId('live');
+    this.requestIds.add(requestId);
+    void this.deps
+      .translate({
+        requestId,
+        cues: [{ id: cue.id, text: cue.original }],
+      })
+      .then((result) => {
+        if (generation !== this.liveCaptionGeneration) return;
+        const translated = result.translations.find((entry) => entry.id === cue.id)?.text.trim();
+        if (translated) {
+          cue.translation = translated;
+          cue.status = 'translated';
+          this.liveCaptionCache.set(text, translated);
+          if (this.liveCaptionCache.size > 300) {
+            const firstKey = this.liveCaptionCache.keys().next().value as string | undefined;
+            if (firstKey) this.liveCaptionCache.delete(firstKey);
+          }
+          this.modelName = result.modelName || this.modelName;
+          if (this.liveAsrCue === cue) {
+            this.liveAsrAt = Date.now();
+          }
+          this.lastMessage = `实时字幕翻译中 · 已翻译 ${countSubtitleProgress(session.cues).translated} 条。`;
+        } else {
+          cue.status = 'failed';
+        }
+        this.syncOverlay(true);
+        this.emit();
+      })
+      .catch((error) => {
+        if (generation !== this.liveCaptionGeneration) return;
+        cue.status = 'failed';
+        const normalized = normalizeError(error);
+        if (normalized.code !== 'CANCELLED') {
+          this.lastError = normalized.toShape();
+          this.lastMessage = `实时字幕翻译失败：${normalized.message}`;
+        }
+        this.emit();
+      })
+      .finally(() => {
+        this.requestIds.delete(requestId);
+      });
+  }
+
   dispose(): void {
     this.disposed = true;
+    this.teardownLiveCaptions();
     this.teardownAsr();
     this.cancelTranslation();
     this.restoreNativeModes();
@@ -956,11 +1143,11 @@ export class SubtitleController {
     }
     const time = video.currentTime;
     let active = findActiveCues(session.cues, time);
-    // Live ASR cues arrive after their recorded [start, end] window has already
-    // passed; keep showing the most recent ASR cue during live playback.
+    // Live ASR / DOM caption cues arrive in real time; keep showing the most
+    // recent live cue during playback.
     if (
       active.length === 0 &&
-      session.source === 'asr' &&
+      (session.source === 'asr' || session.source === 'live') &&
       this.liveAsrCue &&
       Date.now() - this.liveAsrAt < 12_000
     ) {

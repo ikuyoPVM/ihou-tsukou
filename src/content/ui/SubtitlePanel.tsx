@@ -11,6 +11,7 @@ const SOURCE_LABELS: Record<SubtitleSourceKind, string> = {
   native: '原生字幕轨道',
   file: '导入的字幕文件',
   asr: '语音识别（实验）',
+  live: '页面实时字幕（YouTube CC）',
 };
 
 export function SubtitlePanel({ state, actions }: Props) {
@@ -141,8 +142,20 @@ export function SubtitlePanel({ state, actions }: Props) {
                   </div>
                 </div>
               ) : (
-                <div className="pgp-small pgp-muted">
-                  未检测到原生字幕轨道。可导入本地 SRT / VTT，或在下方尝试实验性语音识别。
+                <div className="pgp-stack" style={{ gap: 6 }}>
+                  <div className="pgp-small pgp-muted">
+                    未检测到原生 HTML 字幕轨道。在 YouTube 可直接抓取播放器 CC 实时字幕，或导入 SRT / VTT。
+                  </div>
+                  <button
+                    type="button"
+                    className="pgp-btn pgp-btn-primary pgp-btn-block"
+                    disabled={state.busy || subtitle.asrRunning}
+                    onClick={() => actions.startLiveCaptions()}
+                  >
+                    {subtitle.source === 'live' && subtitle.enabled
+                      ? '重新抓取页面实时字幕（YouTube CC）'
+                      : '开启页面实时字幕（YouTube CC）'}
+                  </button>
                 </div>
               )}
 

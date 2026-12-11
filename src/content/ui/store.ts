@@ -69,6 +69,7 @@ export interface UiActions {
   translateSubtitles(): void;
   retryFailedSubtitles(): void;
   stopSubtitles(): void;
+  startLiveCaptions(): void;
   startAsr(): void;
   stopAsr(): void;
   setSubtitleMode(mode: SubtitleDisplayMode): void;

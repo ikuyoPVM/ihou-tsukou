@@ -562,6 +562,13 @@ async function initialize(): Promise<void> {
     stopSubtitles: () => {
       void subtitleController.stopTranslation();
     },
+    startLiveCaptions: () => {
+      try {
+        subtitleController.startLiveCaptions();
+      } catch (error) {
+        showToast('error', normalizeError(error).message);
+      }
+    },
     startAsr: () => {
       void subtitleController.startAsr().catch((error) => {
         showToast('error', normalizeError(error).message);

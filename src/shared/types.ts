@@ -12,7 +12,7 @@ export type TranslationStyle =
   | 'technical';
 
 export type SubtitleDisplayMode = 'translated' | 'original' | 'bilingual';
-export type SubtitleSourceKind = 'native' | 'file' | 'asr';
+export type SubtitleSourceKind = 'native' | 'file' | 'asr' | 'live';
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 export interface GlossaryEntry {
