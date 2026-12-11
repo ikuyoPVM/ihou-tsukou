@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { collectTextUnits } from '../src/webpage/extract';
+import { collectTextUnits, isLikelyTargetLanguage } from '../src/webpage/extract';
 import { PageTranslator } from '../src/webpage/translator';
 import { createDefaultSettings } from '../src/settings/defaults';
 import type { PageState, PublicSettings } from '../src/shared/types';
@@ -125,6 +125,27 @@ describe('TreeWalker extraction', () => {
   it('respects the max unit cap', () => {
     document.body.innerHTML = Array.from({ length: 20 }, (_, index) => `<p>Line ${index}</p>`).join('');
     expect(collectTextUnits(document.body, { maxUnits: 5 })).toHaveLength(5);
+  });
+
+  it('skips hidden elements and text already in the target language', () => {
+    document.body.innerHTML = `
+      <p>Hello world</p>
+      <p>这是一段纯中文内容</p>
+      <p>これは日本語のテキストです</p>
+      <div style="display: none">Hidden display none</div>
+      <div style="visibility: hidden">Hidden visibility</div>
+    `;
+    const units = collectTextUnits(document.body, { targetLanguage: 'zh-CN' });
+    const texts = units.map((unit) => unit.core);
+    expect(texts).toContain('Hello world');
+    expect(texts).toContain('これは日本語のテキストです');
+    expect(texts).not.toContain('这是一段纯中文内容');
+    expect(texts).not.toContain('Hidden display none');
+    expect(texts).not.toContain('Hidden visibility');
+
+    expect(isLikelyTargetLanguage('纯中文测试', 'zh-CN')).toBe(true);
+    expect(isLikelyTargetLanguage('Hello world', 'zh-CN')).toBe(false);
+    expect(isLikelyTargetLanguage('Bonjour le monde', 'en')).toBe(false);
   });
 });
 
@@ -274,6 +295,30 @@ describe('PageTranslator', () => {
     expect(state.completed).toBe(300);
     expect(document.querySelectorAll('[data-ihou-tsukou="translation"]')).toHaveLength(300);
     expect(elapsed).toBeLessThan(5000);
+    h.translator.dispose();
+  });
+
+  it('prioritizes viewport paragraphs ahead of far-offscreen paragraphs', async () => {
+    document.body.innerHTML = `
+      <p id="off-top">Offscreen top paragraph</p>
+      <p id="visible">Visible viewport paragraph</p>
+      <p id="off-bottom">Offscreen bottom paragraph</p>
+    `;
+    const offTop = document.getElementById('off-top')!;
+    const visible = document.getElementById('visible')!;
+    const offBottom = document.getElementById('off-bottom')!;
+    offTop.getBoundingClientRect = () =>
+      ({ top: -2000, bottom: -1980, left: 0, right: 300, width: 300, height: 20, x: 0, y: -2000, toJSON: () => ({}) });
+    visible.getBoundingClientRect = () =>
+      ({ top: 100, bottom: 120, left: 0, right: 300, width: 300, height: 20, x: 0, y: 100, toJSON: () => ({}) });
+    offBottom.getBoundingClientRect = () =>
+      ({ top: 3000, bottom: 3020, left: 0, right: 300, width: 300, height: 20, x: 0, y: 3000, toJSON: () => ({}) });
+
+    const h = harness();
+    h.translator.start('replace');
+    await h.waitForDone();
+
+    expect(h.translateCalls[0]).toEqual(['Visible viewport paragraph']);
     h.translator.dispose();
   });
 });

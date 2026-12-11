@@ -75,8 +75,8 @@ export const TASK_LABELS: Record<string, string> = {
 
 export const MAX_SOURCE_TEXT_LENGTH = 8000;
 export const MAX_BATCH_CHARS = 3600;
-export const MAX_BATCH_ITEMS = 12;
-export const TRANSLATION_CONCURRENCY = 2;
+export const MAX_BATCH_ITEMS = 24;
+export const TRANSLATION_CONCURRENCY = 4;
 export const SUBTITLE_MAX_FILE_BYTES = 2 * 1024 * 1024;
 export const SUBTITLE_MAX_CUES = 6000;
 

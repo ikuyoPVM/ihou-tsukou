@@ -1,4 +1,4 @@
-import { SUBTITLE_MAX_FILE_BYTES } from '../shared/constants';
+import { SUBTITLE_MAX_FILE_BYTES, TRANSLATION_CONCURRENCY } from '../shared/constants';
 import { AppError, normalizeError } from '../shared/errors';
 import type {
   AppErrorShape,
@@ -467,7 +467,8 @@ export class SubtitleController {
     };
 
     try {
-      await Promise.all([worker(), worker()]);
+      const workerCount = Math.min(TRANSLATION_CONCURRENCY, groups.length);
+      await Promise.all(Array.from({ length: workerCount }, () => worker()));
     } finally {
       if (generation === this.generation) {
         this.translating = false;

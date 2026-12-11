@@ -43,8 +43,10 @@ interface BatchJob {
 }
 
 const MAX_UNITS = 10_000;
-const JOB_MAX_ITEMS = 8;
-const JOB_MAX_CHARS = 3000;
+const VIEWPORT_JOB_MAX_ITEMS = 4;
+const VIEWPORT_JOB_MAX_CHARS = 1200;
+const JOB_MAX_ITEMS = 12;
+const JOB_MAX_CHARS = 3600;
 
 export class PageTranslator {
   private records = new Map<Text, TextRecord>();
@@ -54,6 +56,7 @@ export class PageTranslator {
   private activeRequestIds = new Set<string>();
   private processing = new Set<TextRecord>();
   private workers = 0;
+  private maxConcurrency = TRANSLATION_CONCURRENCY;
   private generation = 0;
   private scanTimer: ReturnType<typeof setTimeout> | null = null;
   private settings: PublicSettings | null = null;
@@ -260,6 +263,7 @@ export class PageTranslator {
 
   private resetSession(): void {
     this.generation += 1;
+    this.maxConcurrency = TRANSLATION_CONCURRENCY;
     this.queue = [];
     this.records.clear();
     this.processing.clear();
@@ -320,13 +324,14 @@ export class PageTranslator {
     }
     this.pruneDisconnected();
     const units: PageTextUnit[] = [];
+    const skipTargetLanguage = this.skipTargetLanguage();
     for (const root of this.roots) {
       if (!root.isConnected) continue;
       if (root.nodeType === Node.TEXT_NODE) {
-        const unit = makePageTextUnit(root as Text);
+        const unit = makePageTextUnit(root as Text, skipTargetLanguage);
         if (unit) units.push(unit);
       } else {
-        units.push(...collectTextUnits(root, { maxUnits: MAX_UNITS }));
+        units.push(...collectTextUnits(root, { maxUnits: MAX_UNITS, targetLanguage: skipTargetLanguage }));
       }
     }
     this.roots.clear();
@@ -365,7 +370,7 @@ export class PageTranslator {
     if (record.status === 'translated') this.completed = Math.max(0, this.completed - 1);
     if (record.status === 'failed') this.failed = Math.max(0, this.failed - 1);
     this.removeSpan(record);
-    const unit = makePageTextUnit(record.node);
+    const unit = makePageTextUnit(record.node, this.skipTargetLanguage());
     if (!unit) {
       this.records.delete(record.node);
       this.total = Math.max(0, this.total - 1);
@@ -385,6 +390,7 @@ export class PageTranslator {
     const units = collectTextUnits(this.doc.body, {
       maxUnits: MAX_UNITS,
       exclude: new Set(this.records.keys()),
+      targetLanguage: this.skipTargetLanguage(),
     });
     for (const unit of units) {
       if (this.records.has(unit.node)) continue;
@@ -414,8 +420,17 @@ export class PageTranslator {
     this.enqueueRecords(pending, bypassCache);
   }
 
-  private enqueueRecords(records: TextRecord[], bypassCache: boolean): void {
-    if (records.length === 0) return;
+  private skipTargetLanguage(): string | undefined {
+    if (!this.settings) return undefined;
+    return this.settings.languages.source === 'auto' ? this.settings.languages.target : undefined;
+  }
+
+  private packRecords(
+    records: TextRecord[],
+    bypassCache: boolean,
+    maxItems: number,
+    maxChars: number,
+  ): BatchJob[] {
     let current: TextRecord[] = [];
     let chars = 0;
     const jobs: BatchJob[] = [];
@@ -423,7 +438,7 @@ export class PageTranslator {
       if (record.status !== 'pending') continue;
       if (
         current.length > 0 &&
-        (current.length >= JOB_MAX_ITEMS || chars + record.core.length > JOB_MAX_CHARS)
+        (current.length >= maxItems || chars + record.core.length > maxChars)
       ) {
         jobs.push({ records: current, bypassCache });
         current = [];
@@ -434,13 +449,64 @@ export class PageTranslator {
       chars += record.core.length;
     }
     if (current.length > 0) jobs.push({ records: current, bypassCache });
-    this.queue.push(...jobs);
+    return jobs;
+  }
+
+  private enqueueRecords(records: TextRecord[], bypassCache: boolean): void {
+    const pending = records.filter((record) => record.status === 'pending');
+    if (pending.length === 0) return;
+
+    const viewportHeight = this.doc.defaultView?.innerHeight ?? 0;
+    const viewport: TextRecord[] = [];
+    const offscreen: Array<{ record: TextRecord; distance: number }> = [];
+    let hasLayoutMetrics = false;
+
+    if (viewportHeight > 0) {
+      const center = viewportHeight / 2;
+      for (const record of pending) {
+        const rect = record.node.parentElement?.getBoundingClientRect();
+        if (rect && (rect.width > 0 || rect.height > 0)) {
+          hasLayoutMetrics = true;
+          if (rect.bottom >= -150 && rect.top <= viewportHeight + 350) {
+            viewport.push(record);
+          } else {
+            offscreen.push({
+              record,
+              distance: Math.abs((rect.top + rect.bottom) / 2 - center),
+            });
+          }
+        } else {
+          offscreen.push({ record, distance: Number.POSITIVE_INFINITY });
+        }
+      }
+    }
+
+    if (hasLayoutMetrics && viewport.length > 0) {
+      offscreen.sort((a, b) => a.distance - b.distance);
+      const viewportJobs = this.packRecords(
+        viewport,
+        bypassCache,
+        VIEWPORT_JOB_MAX_ITEMS,
+        VIEWPORT_JOB_MAX_CHARS,
+      );
+      const offscreenJobs = this.packRecords(
+        offscreen.map((entry) => entry.record),
+        bypassCache,
+        JOB_MAX_ITEMS,
+        JOB_MAX_CHARS,
+      );
+      // Prepend viewport jobs so visible text paints first.
+      this.queue.unshift(...viewportJobs);
+      this.queue.push(...offscreenJobs);
+    } else {
+      this.queue.push(...this.packRecords(pending, bypassCache, JOB_MAX_ITEMS, JOB_MAX_CHARS));
+    }
     this.pump();
   }
 
   private pump(): void {
     if (!this.active || this.paused) return;
-    while (this.workers < TRANSLATION_CONCURRENCY && this.queue.length > 0) {
+    while (this.workers < this.maxConcurrency && this.queue.length > 0) {
       const job = this.queue.shift();
       if (!job) break;
       this.workers += 1;
@@ -495,6 +561,9 @@ export class PageTranslator {
       if (generation !== this.generation || !this.active || this.paused) return;
       const normalized = normalizeError(error);
       if (normalized.code === 'CANCELLED') return;
+      if (normalized.code === 'RATE_LIMITED' && this.maxConcurrency > 1) {
+        this.maxConcurrency = Math.max(1, this.maxConcurrency - 1);
+      }
       this.lastError = normalized.toShape();
       for (const record of job.records) {
         if (record.status === 'translating') {
