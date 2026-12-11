@@ -55,7 +55,7 @@ export function buildCacheKey(input: CacheKeyInput): string {
 
 export class TranslationCache {
   private entries = new Map<string, StoredCacheEntry>();
-  private initialized = false;
+  private initPromise: Promise<void> | null = null;
   private persistChain: Promise<void> = Promise.resolve();
   private revision = 0;
   private maxEntries: number;
@@ -68,25 +68,36 @@ export class TranslationCache {
   }
 
   async init(): Promise<void> {
-    if (this.initialized) return;
-    this.initialized = true;
-    try {
-      const raw = await this.storage.get([CACHE_STORAGE_KEY, LEGACY_CACHE_STORAGE_KEY]);
-      const data = raw[CACHE_STORAGE_KEY] ?? raw[LEGACY_CACHE_STORAGE_KEY];
-      if (!isPlainObject(data) || data.version !== 1 || !isPlainObject(data.entries)) return;
-      for (const [key, entry] of Object.entries(data.entries)) {
-        if (!isPlainObject(entry) || typeof entry.value !== 'string') continue;
-        this.entries.set(key, {
-          value: entry.value,
-          createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : Date.now(),
-          lastUsedAt: typeof entry.lastUsedAt === 'number' ? entry.lastUsedAt : Date.now(),
-        });
+    if (this.initPromise) return this.initPromise;
+    this.initPromise = (async () => {
+      try {
+        const raw = await this.storage.get([CACHE_STORAGE_KEY, LEGACY_CACHE_STORAGE_KEY]);
+        const data = raw[CACHE_STORAGE_KEY] ?? raw[LEGACY_CACHE_STORAGE_KEY];
+        if (!isPlainObject(data) || data.version !== 1 || !isPlainObject(data.entries)) return;
+        const loaded: Array<[string, StoredCacheEntry]> = [];
+        for (const [key, entry] of Object.entries(data.entries)) {
+          if (!isPlainObject(entry) || typeof entry.value !== 'string') continue;
+          const now = Date.now();
+          loaded.push([
+            key,
+            {
+              value: entry.value,
+              createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : now,
+              lastUsedAt: typeof entry.lastUsedAt === 'number' ? entry.lastUsedAt : now,
+            },
+          ]);
+        }
+        loaded.sort((a, b) => a[1].lastUsedAt - b[1].lastUsedAt);
+        for (const [key, entry] of loaded) {
+          this.entries.set(key, entry);
+        }
+        this.evict();
+      } catch {
+        // Cache is an optimization. A broken cache must never block translation.
+        this.entries.clear();
       }
-      this.evict();
-    } catch {
-      // Cache is an optimization. A broken cache must never block translation.
-      this.entries.clear();
-    }
+    })();
+    return this.initPromise;
   }
 
   setMaxEntries(maxEntries: number): void {

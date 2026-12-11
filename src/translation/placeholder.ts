@@ -15,9 +15,15 @@ function escapeRegExp(value: string): string {
 
 function makeToken(text: string, index: number): string {
   let token = `⟦P${index}⟧`;
-  while (text.includes(token)) token = `⟦${index}P⟧`;
+  let attempt = 1;
+  while (text.includes(token)) {
+    token = `⟦P${index}_${attempt}⟧`;
+    attempt += 1;
+  }
   return token;
 }
+
+const TOKEN_SPLIT_PATTERN = /(⟦[^⟦⟧]+⟧)/g;
 
 /**
  * Protect URLs, e-mail addresses and glossary terms with opaque tokens before
@@ -29,17 +35,31 @@ export function protectText(text: string, glossary: GlossaryEntry[] = []): Prote
   const replacements: ProtectedText['replacements'] = [];
   let index = 0;
 
+  const replaceOutsideTokens = (
+    input: string,
+    needle: string,
+    token: string,
+  ): string => {
+    const parts = input.split(TOKEN_SPLIT_PATTERN);
+    for (let i = 0; i < parts.length; i += 2) {
+      parts[i] = parts[i]!.split(needle).join(token);
+    }
+    return parts.join('');
+  };
+
   const replaceWithToken = (value: string, kind: 'url' | 'email' | 'glossary', target?: string) => {
     if (!value) return;
     const token = makeToken(output, index);
+    const next = replaceOutsideTokens(output, value, token);
+    if (next === output) return;
     index += 1;
     replacements.push({ token, value: target ?? value, kind });
-    output = output.split(value).join(token);
+    output = next;
   };
 
-  const urls = [...new Set(output.match(URL_PATTERN) ?? [])];
+  const urls = [...new Set(output.match(URL_PATTERN) ?? [])].sort((a, b) => b.length - a.length);
   for (const url of urls) replaceWithToken(url, 'url');
-  const emails = [...new Set(output.match(EMAIL_PATTERN) ?? [])];
+  const emails = [...new Set(output.match(EMAIL_PATTERN) ?? [])].sort((a, b) => b.length - a.length);
   for (const email of emails) replaceWithToken(email, 'email');
 
   const sorted = [...glossary]
@@ -48,7 +68,14 @@ export function protectText(text: string, glossary: GlossaryEntry[] = []): Prote
   for (const entry of sorted) {
     const flags = entry.caseSensitive ? 'g' : 'gi';
     const pattern = new RegExp(escapeRegExp(entry.source), flags);
-    const matches = [...new Set(output.match(pattern) ?? [])];
+    const plainSegments = output.split(TOKEN_SPLIT_PATTERN).filter((_, idx) => idx % 2 === 0);
+    const matchSet = new Set<string>();
+    for (const segment of plainSegments) {
+      for (const match of segment.match(pattern) ?? []) {
+        matchSet.add(match);
+      }
+    }
+    const matches = [...matchSet].sort((a, b) => b.length - a.length);
     for (const match of matches) replaceWithToken(match, 'glossary', entry.target);
   }
 

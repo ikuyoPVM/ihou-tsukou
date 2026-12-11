@@ -118,7 +118,10 @@ export class PageTranslator {
       return;
     }
     if (this.active && this.paused) {
-      this.mode = mode;
+      if (this.mode !== mode) {
+        this.mode = mode;
+        this.renderAll();
+      }
       this.resume();
       return;
     }
@@ -328,6 +331,7 @@ export class PageTranslator {
     }
     this.roots.clear();
     const newRecords: TextRecord[] = [];
+    const seenNewRecords = new Set<TextRecord>();
     for (const unit of units) {
       const existing = this.records.get(unit.node);
       if (existing) {
@@ -337,7 +341,8 @@ export class PageTranslator {
         // A characterData mutation may already have reset the record to
         // pending before this batched scan runs. Re-enqueue pending records
         // even when the reset made original === unit.original.
-        if (existing.status === 'pending' && !newRecords.includes(existing)) {
+        if (existing.status === 'pending' && !seenNewRecords.has(existing)) {
+          seenNewRecords.add(existing);
           newRecords.push(existing);
         }
         continue;
@@ -345,6 +350,7 @@ export class PageTranslator {
       const record = this.createRecord(unit);
       this.records.set(unit.node, record);
       this.total += 1;
+      seenNewRecords.add(record);
       newRecords.push(record);
     }
     if (newRecords.length > 0) {
@@ -526,8 +532,7 @@ export class PageTranslator {
   private renderAll(): void {
     for (const record of this.records.values()) {
       if (record.status === 'translated') {
-        if (this.mode === 'bilingual') this.renderRecord(record);
-        else this.renderRecord(record);
+        this.renderRecord(record);
       }
     }
   }

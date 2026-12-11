@@ -152,9 +152,9 @@ export class OpenAICompatibleProvider implements ModelApiProvider, AudioApiProvi
     } catch {
       throw new AppError('INVALID_RESPONSE', '模型列表接口返回的不是 JSON。');
     }
-    const result: string[] = [];
+    const seen = new Set<string>();
     const add = (value: unknown) => {
-      if (typeof value === 'string' && value.trim() && !result.includes(value)) result.push(value);
+      if (typeof value === 'string' && value.trim()) seen.add(value);
     };
     if (Array.isArray(parsed)) {
       for (const item of parsed) {
@@ -170,7 +170,7 @@ export class OpenAICompatibleProvider implements ModelApiProvider, AudioApiProvi
         else if (item && typeof item === 'object') add((item as { id?: unknown }).id);
       }
     }
-    return result.sort((a, b) => a.localeCompare(b));
+    return [...seen].sort((a, b) => a.localeCompare(b));
   }
 
   async testConnection(signal?: AbortSignal): Promise<TestModelResult> {

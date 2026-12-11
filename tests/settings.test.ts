@@ -170,9 +170,45 @@ describe('settings and model persistence', () => {
 
     expect(taskChatModel(settings, 'webpage').id).toBe('model-chat');
     expect(taskAsrModel(settings).id).toBe('model-audio');
+    // Also works when defaultModelId is unset and another protocol is listed first.
+    const noDefault = { ...settings, defaultModelId: null };
+    expect(taskAsrModel(noDefault).id).toBe('model-audio');
+    const audioFirst = { ...noDefault, models: [...noDefault.models].reverse() };
+    expect(taskChatModel(audioFirst, 'webpage').id).toBe('model-chat');
     expect(() => taskChatModel({ ...settings, models: [] }, 'webpage')).toThrow(
       expect.objectContaining({ code: 'NO_MODEL' }),
     );
+  });
+
+  it('clears optional temperature/maxTokens on null, deduplicates copy names, and cleans taskModels on protocol change', async () => {
+    const storage = new MemoryStorageArea();
+    const repository = new SettingsRepository(storage);
+    await repository.save(createDefaultSettings());
+    const models = new ModelService(repository);
+
+    const saved = await models.save(
+      modelInput({ name: 'Main', temperature: 0.4, maxTokens: 2048 }),
+    );
+    expect(saved.temperature).toBe(0.4);
+    expect(saved.maxTokens).toBe(2048);
+
+    const cleared = await models.save(
+      modelInput({ id: saved.id, name: 'Main', temperature: null, maxTokens: null }),
+    );
+    expect(cleared.temperature).toBeUndefined();
+    expect(cleared.maxTokens).toBeUndefined();
+
+    const copy1 = await models.duplicate(saved.id);
+    const copy2 = await models.duplicate(saved.id);
+    expect(copy1.name).toBe('Main 副本');
+    expect(copy2.name).toBe('Main 副本 2');
+
+    await models.setTaskModel('webpage', saved.id);
+    await models.save(
+      modelInput({ id: saved.id, name: 'Main', protocol: 'openai-audio' }),
+    );
+    const reloaded = await repository.load();
+    expect(reloaded.taskModels.webpage).toBeNull();
   });
 });
 

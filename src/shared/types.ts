@@ -40,8 +40,13 @@ export interface ModelConfig {
   updatedAt: number;
 }
 
-export type ModelConfigInput = Omit<ModelConfig, 'id' | 'createdAt' | 'updatedAt'> & {
+export type ModelConfigInput = Omit<
+  ModelConfig,
+  'id' | 'createdAt' | 'updatedAt' | 'temperature' | 'maxTokens'
+> & {
   id?: string;
+  temperature?: number | null;
+  maxTokens?: number | null;
 };
 
 export interface PublicModelInfo {

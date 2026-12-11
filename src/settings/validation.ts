@@ -116,16 +116,20 @@ export function normalizeModelInput(
   const headers = normalizeHeaders(isPlainObject(input.headers) ? (input.headers as Record<string, string>) : {});
   const params = normalizeParams(isPlainObject(input.params) ? input.params : {});
   const temperature =
-    input.temperature === undefined || input.temperature === null
-      ? existing?.temperature
-      : Number(input.temperature);
+    input.temperature === null
+      ? undefined
+      : input.temperature === undefined
+        ? existing?.temperature
+        : Number(input.temperature);
   if (temperature !== undefined && (!Number.isFinite(temperature) || temperature < 0 || temperature > 2)) {
     throw new AppError('INVALID_REQUEST', '温度必须在 0 到 2 之间。');
   }
   const maxTokens =
-    input.maxTokens === undefined || input.maxTokens === null
-      ? existing?.maxTokens
-      : Number(input.maxTokens);
+    input.maxTokens === null
+      ? undefined
+      : input.maxTokens === undefined
+        ? existing?.maxTokens
+        : Number(input.maxTokens);
   if (maxTokens !== undefined && (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 200_000)) {
     throw new AppError('INVALID_REQUEST', '最大输出长度必须是 1 到 200000 的整数。');
   }
@@ -415,7 +419,13 @@ export function taskChatModel(settings: Settings, task: TaskKind, preferredId?: 
       : task === 'subtitles'
         ? byId(settings.taskModels.quality) ?? byId(settings.taskModels.webpage)
         : null;
-  const model = [preferred, taskModel, fallbackTask, byId(settings.defaultModelId), settings.models.find((item) => item.enabled)].find(
+  const model = [
+    preferred,
+    taskModel,
+    fallbackTask,
+    byId(settings.defaultModelId),
+    settings.models.find((item) => item.enabled && item.protocol === 'openai-chat'),
+  ].find(
     (candidate): candidate is ModelConfig =>
       Boolean(candidate?.enabled) && candidate?.protocol === 'openai-chat',
   );
@@ -428,7 +438,12 @@ export function taskChatModel(settings: Settings, task: TaskKind, preferredId?: 
 export function taskAsrModel(settings: Settings, preferredId?: string): ModelConfig {
   const byId = (id: string | null | undefined) =>
     id ? settings.models.find((model) => model.id === id) : undefined;
-  const model = [byId(preferredId), byId(settings.taskModels.asr), byId(settings.defaultModelId), settings.models.find((item) => item.enabled)].find(
+  const model = [
+    byId(preferredId),
+    byId(settings.taskModels.asr),
+    byId(settings.defaultModelId),
+    settings.models.find((item) => item.enabled && item.protocol === 'openai-audio'),
+  ].find(
     (candidate): candidate is ModelConfig =>
       Boolean(candidate?.enabled) && candidate?.protocol === 'openai-audio',
   );

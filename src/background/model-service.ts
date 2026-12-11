@@ -1,4 +1,4 @@
-import { AppError } from '../shared/errors';
+import { AppError, normalizeError } from '../shared/errors';
 import type {
   ModelConfig,
   ModelConfigInput,
@@ -45,8 +45,14 @@ export class ModelService {
       if (defaultModelId === normalized.id && normalized.protocol !== 'openai-chat') {
         defaultModelId = null;
       }
+      const taskModels = { ...settings.taskModels };
+      for (const task of Object.keys(taskModels) as TaskKind[]) {
+        if (taskModels[task] !== normalized.id) continue;
+        if (task === 'asr' && normalized.protocol !== 'openai-audio') taskModels[task] = null;
+        if (task !== 'asr' && normalized.protocol !== 'openai-chat') taskModels[task] = null;
+      }
       return {
-        settings: { ...settings, models, defaultModelId },
+        settings: { ...settings, models, defaultModelId, taskModels },
         result: normalized,
       };
     });
@@ -60,10 +66,17 @@ export class ModelService {
       const source = settings.models.find((model) => model.id === id);
       if (!source) throw new AppError('NOT_FOUND', '要复制的模型不存在。');
       const now = Date.now();
+      const existingNames = new Set(settings.models.map((model) => model.name.trim()));
+      let copyName = `${source.name} 副本`;
+      let suffix = 2;
+      while (existingNames.has(copyName)) {
+        copyName = `${source.name} 副本 ${suffix}`;
+        suffix += 1;
+      }
       const copy: ModelConfig = {
         ...source,
         id: createId('model'),
-        name: `${source.name} 副本`,
+        name: copyName,
         createdAt: now,
         updatedAt: now,
       };
@@ -135,7 +148,14 @@ export class ModelService {
     let model: ModelConfig;
     if (draft) {
       const existing = draft.id ? settings.models.find((item) => item.id === draft.id) : undefined;
-      model = normalizeModelInput(draft, existing);
+      model = normalizeModelInput(
+        {
+          ...draft,
+          name: draft.name?.trim() || existing?.name || 'draft',
+          modelId: draft.modelId?.trim() || existing?.modelId || 'list-models',
+        },
+        existing,
+      );
     } else {
       if (!modelId) throw new AppError('INVALID_REQUEST', '请先选择要测试的模型。');
       const found = settings.models.find((item) => item.id === modelId);
@@ -147,7 +167,7 @@ export class ModelService {
       const provider = createProvider(model, this.deps);
       return await provider.testConnection();
     } catch (error) {
-      const normalized = error instanceof AppError ? error : new AppError('UNKNOWN');
+      const normalized = normalizeError(error);
       return {
         ok: false,
         latencyMs: Date.now() - start,
@@ -163,7 +183,14 @@ export class ModelService {
     let model: ModelConfig;
     if (draft) {
       const existing = draft.id ? settings.models.find((item) => item.id === draft.id) : undefined;
-      model = normalizeModelInput(draft, existing);
+      model = normalizeModelInput(
+        {
+          ...draft,
+          name: draft.name?.trim() || existing?.name || 'draft',
+          modelId: draft.modelId?.trim() || existing?.modelId || 'list-models',
+        },
+        existing,
+      );
     } else {
       if (!modelId) throw new AppError('INVALID_REQUEST', '请先选择模型配置。');
       const found = settings.models.find((item) => item.id === modelId);

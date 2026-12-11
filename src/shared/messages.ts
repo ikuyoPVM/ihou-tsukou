@@ -71,7 +71,8 @@ export type RuntimeRequest =
   | { type: 'cache.stats' }
   | { type: 'cache.clear' }
   | { type: 'data.clear' }
-  | { type: 'app.getVersion' };
+  | { type: 'app.getVersion' }
+  | { type: 'app.openOptions' };
 
 export interface RuntimeResponses {
   'settings.getPublic': PublicSettings;
@@ -97,6 +98,7 @@ export interface RuntimeResponses {
   'cache.clear': { cleared: number };
   'data.clear': { cleared: true };
   'app.getVersion': { version: string };
+  'app.openOptions': { opened: true };
 }
 
 export type RuntimeResponse<T extends RuntimeRequest['type']> = ApiResult<RuntimeResponses[T]>;

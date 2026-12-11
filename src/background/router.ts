@@ -150,7 +150,7 @@ export class BackgroundRouter {
           return ok(await this.translateSubtitles(message.request, sender));
         case 'asr.transcribe':
           if (!content) throw new AppError('PERMISSION_DENIED');
-          return ok(await this.transcribe(message));
+          return ok(await this.transcribe(message, sender));
         case 'tab.getState':
           this.requireUi(ui);
           return ok(await this.getActiveTabState());
@@ -179,6 +179,10 @@ export class BackgroundRouter {
           return ok({ cleared: true });
         case 'app.getVersion':
           return ok({ version: chrome.runtime.getManifest().version });
+        case 'app.openOptions':
+          if (!ui && !content) throw new AppError('PERMISSION_DENIED');
+          await chrome.runtime.openOptionsPage();
+          return ok({ opened: true });
         default:
           throw new AppError('INVALID_REQUEST', '未知的扩展消息类型。');
       }
@@ -250,7 +254,9 @@ export class BackgroundRouter {
     try {
       return await this.deps.translation.translateBatch(request, controller.signal);
     } finally {
-      this.abortControllers.delete(key);
+      if (this.abortControllers.get(key) === controller) {
+        this.abortControllers.delete(key);
+      }
     }
   }
 
@@ -285,24 +291,39 @@ export class BackgroundRouter {
       );
       return data;
     } finally {
-      this.abortControllers.delete(key);
+      if (this.abortControllers.get(key) === controller) {
+        this.abortControllers.delete(key);
+      }
     }
   }
 
   private async transcribe(
     message: RuntimeRequest & { type: 'asr.transcribe' },
+    sender: Sender,
   ): Promise<RuntimeResponses['asr.transcribe']> {
     if (!message.audioBase64 || message.audioBase64.length > 30_000_000) {
       throw new AppError('INVALID_REQUEST', '音频数据为空或过大。');
     }
+    const tabId = sender.tab?.id;
+    if (tabId === undefined) throw new AppError('PERMISSION_DENIED');
     const settings = await this.deps.repository.load();
     const model = taskAsrModel(settings, message.modelId);
     const provider = createAudioProvider(model) as AudioApiProvider;
     const bytes = base64ToBytes(message.audioBase64);
     if (bytes.byteLength === 0) throw new AppError('INVALID_REQUEST', '音频数据为空。');
-    return provider.transcribe(bytes, message.mimeType || 'audio/wav', {
-      language: message.language,
-    });
+    const key = `${tabId}:asr:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`;
+    const controller = new AbortController();
+    this.abortControllers.set(key, controller);
+    try {
+      return await provider.transcribe(bytes, message.mimeType || 'audio/wav', {
+        language: message.language,
+        signal: controller.signal,
+      });
+    } finally {
+      if (this.abortControllers.get(key) === controller) {
+        this.abortControllers.delete(key);
+      }
+    }
   }
 
   private cancel(tabId: number | undefined, requestId: string): boolean {

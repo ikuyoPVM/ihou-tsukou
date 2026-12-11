@@ -507,7 +507,7 @@ async function initialize(): Promise<void> {
     updateSubtitleStyle: (patch) => applyStyle(patch),
     setSelectedModel: (modelId) => store.update({ selectedModelId: modelId }),
     openOptions: () => {
-      void chrome.runtime.openOptionsPage().catch(() => {
+      void request<{ opened: true }>({ type: 'app.openOptions' }).catch(() => {
         showToast('error', '无法打开设置页，请从扩展管理页面进入。');
       });
     },
@@ -654,14 +654,18 @@ async function initialize(): Promise<void> {
     return currentSnapshot();
   }
 
-  window.addEventListener('pagehide', () => {
+  window.addEventListener('pagehide', (event) => {
+    if (event.persisted) return;
+    if (toastTimer !== null) clearTimeout(toastTimer);
+    if (styleTimer !== null) clearTimeout(styleTimer);
     subtitleController.dispose();
     pageTranslator.dispose();
     mountedRoot?.unmount();
     host.remove();
     window.removeEventListener('focus', refreshOnFocus);
     systemDark.removeEventListener('change', onSystemTheme);
-  }, { once: true });
+    window.__ihouTsukouLoaded = false;
+  });
 
   try {
     await refreshSettings();

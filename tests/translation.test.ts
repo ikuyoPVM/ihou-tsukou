@@ -33,12 +33,21 @@ async function setup(customPrompt = '', glossary = createDefaultSettings().trans
   const storage = new MemoryStorageArea();
   const repository = new SettingsRepository(storage);
   const defaults = createDefaultSettings();
-  const model = {
-    ...modelInput(),
+  const input = modelInput();
+  const model: ModelConfig = {
     id: 'model_fixed',
+    name: input.name,
+    providerName: input.providerName,
+    baseUrl: input.baseUrl,
+    apiKey: input.apiKey,
+    protocol: input.protocol,
+    modelId: input.modelId,
+    headers: input.headers,
+    params: input.params,
+    enabled: input.enabled,
     createdAt: Date.now(),
     updatedAt: Date.now(),
-  } satisfies ModelConfig;
+  };
   const settings: Settings = {
     ...defaults,
     models: [model],
@@ -131,6 +140,17 @@ describe('translation protocol', () => {
     );
   });
 
+  it('handles colliding tokens, prefix-overlapping URLs and glossary terms matching token text', () => {
+    const input = 'Visit https://a.com and https://a.com/docs with ⟦P0⟧ ⟦0P⟧ and P0';
+    const protectedText = protectText(input, [
+      { id: 't1', source: 'P0', target: '术语0', caseSensitive: false },
+    ]);
+    expect(protectedText.text).toContain('⟦P0⟧');
+    expect(protectedText.text).toContain('⟦0P⟧');
+    const restored = restoreText(protectedText.text, protectedText);
+    expect(restored).toBe('Visit https://a.com and https://a.com/docs with ⟦P0⟧ ⟦0P⟧ and 术语0');
+  });
+
   it('splits long text at boundaries and joins translated pieces', () => {
     const text = `${'First sentence. '.repeat(200)}Last line without punctuation`;
     const pieces = splitLongText(text, 300);
@@ -180,6 +200,18 @@ describe('TranslationService', () => {
     });
     expect(bypassed.translations).toEqual(['译:Hello']);
     expect(fake.calls).toHaveLength(2);
+
+    const dedup = await service.translateBatch({
+      requestId: 'r4',
+      task: 'webpage',
+      chunks: ['Repeat', 'Unique', 'Repeat'],
+    });
+    expect(dedup.translations).toEqual(['译:Repeat', '译:Unique', '译:Repeat']);
+    expect(fake.calls).toHaveLength(3);
+    const lastPayload = JSON.parse(fake.calls[2]![1]!.content.match(/\{[\s\S]*\}/)![0]) as {
+      segments: Array<{ id: string; text: string }>;
+    };
+    expect(lastPayload.segments).toHaveLength(2);
   });
 
   it('retries the batch individually when a multi-item response is malformed', async () => {

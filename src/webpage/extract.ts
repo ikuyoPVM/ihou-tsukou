@@ -49,6 +49,17 @@ const SKIP_SELECTOR = [
 
 const LETTER_PATTERN = /\p{L}/u;
 
+export function isElementDirectlySkipped(element: Element): boolean {
+  if (SKIP_TAGS.has(element.tagName.toUpperCase())) return true;
+  if (element instanceof HTMLElement && element.isContentEditable) return true;
+  try {
+    if (element.matches(SKIP_SELECTOR)) return true;
+  } catch {
+    return true;
+  }
+  return false;
+}
+
 export function isElementSkipped(element: Element): boolean {
   if (SKIP_TAGS.has(element.tagName.toUpperCase())) return true;
   if (element instanceof HTMLElement && element.isContentEditable) return true;
@@ -58,6 +69,16 @@ export function isElementSkipped(element: Element): boolean {
     return true;
   }
   return false;
+}
+
+function makeTextUnitUnchecked(node: Text): PageTextUnit | null {
+  const original = node.nodeValue ?? '';
+  const core = original.trim();
+  if (!core || !LETTER_PATTERN.test(core)) return null;
+  if (/^[\d\s.,:;!?%/\\|()[\]{}<>+=*&^$#@~`_-]+$/.test(core)) return null;
+  const leading = original.match(/^\s*/)?.[0] ?? '';
+  const trailing = original.match(/\s*$/)?.[0] ?? '';
+  return { node, original, core, leading, trailing };
 }
 
 export function isTranslatableTextNode(node: Text): boolean {
@@ -75,30 +96,46 @@ export function isTranslatableTextNode(node: Text): boolean {
 
 export function makePageTextUnit(node: Text): PageTextUnit | null {
   if (!isTranslatableTextNode(node)) return null;
-  const original = node.nodeValue ?? '';
-  const leading = original.match(/^\s*/)?.[0] ?? '';
-  const trailing = original.match(/\s*$/)?.[0] ?? '';
-  const core = original.trim();
-  if (!core) return null;
-  return { node, original, core, leading, trailing };
+  return makeTextUnitUnchecked(node);
 }
 
-function walk(root: Node, units: PageTextUnit[]): void {
+function walk(
+  root: Node,
+  units: PageTextUnit[],
+  maxUnits: number,
+  exclude?: Set<Text>,
+): void {
+  if (units.length >= maxUnits) return;
   if (root.nodeType === Node.TEXT_NODE) {
-    const unit = makePageTextUnit(root as Text);
+    const textNode = root as Text;
+    if (exclude?.has(textNode)) return;
+    const unit = makePageTextUnit(textNode);
     if (unit) units.push(unit);
     return;
   }
+  const rootElement =
+    root.nodeType === Node.ELEMENT_NODE ? (root as Element) : root.parentElement;
+  if (rootElement && isElementSkipped(rootElement)) return;
   const doc = root.ownerDocument ?? document;
-  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode(node) {
-      if (!isTranslatableTextNode(node as Text)) return NodeFilter.FILTER_REJECT;
-      return NodeFilter.FILTER_ACCEPT;
+  const walker = doc.createTreeWalker(
+    root,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+    {
+      acceptNode(node) {
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          return isElementDirectlySkipped(node as Element)
+            ? NodeFilter.FILTER_REJECT
+            : NodeFilter.FILTER_SKIP;
+        }
+        const textNode = node as Text;
+        if (exclude?.has(textNode)) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      },
     },
-  });
+  );
   let current = walker.nextNode();
-  while (current) {
-    const unit = makePageTextUnit(current as Text);
+  while (current && units.length < maxUnits) {
+    const unit = makeTextUnitUnchecked(current as Text);
     if (unit) units.push(unit);
     current = walker.nextNode();
   }
@@ -115,10 +152,8 @@ export function collectTextUnits(
   if (!root || !root.isConnected) return [];
   const units: PageTextUnit[] = [];
   const maxUnits = options.maxUnits ?? 10_000;
-  walk(root, units);
-  const exclude = options.exclude;
-  const filtered = exclude ? units.filter((unit) => !exclude.has(unit.node)) : units;
-  return filtered.slice(0, maxUnits);
+  walk(root, units, maxUnits, options.exclude);
+  return units;
 }
 
 export function removeTranslationSpans(root: ParentNode = document): number {

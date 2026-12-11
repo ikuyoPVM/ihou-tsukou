@@ -151,4 +151,10 @@ describe('subtitle translation grouping', () => {
     const failed = [{ ...list[1]!, status: 'failed' as const }, updated[0]!, updated[2]!];
     expect(countSubtitleProgress(failed)).toEqual({ translated: 1, failed: 1, pending: 1 });
   });
+
+  it('formats timestamps without overflowing milliseconds to 1000', () => {
+    expect(formatSubtitleTimestamp(59.9999)).toBe('00:01:00.000');
+    expect(formatSubtitleTimestamp(3661.25)).toBe('01:01:01.250');
+    expect(formatSubtitleTimestamp(-5)).toBe('00:00:00.000');
+  });
 });

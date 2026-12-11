@@ -58,7 +58,7 @@ function findCut(window: string): number {
     window.lastIndexOf('; '),
   );
   if (sentence >= min) {
-    return sentence + (window[sentence] === '.' || window[sentence] === '!' || window[sentence] === '?' ? 1 : 1);
+    return sentence + 1;
   }
   const space = window.lastIndexOf(' ');
   if (space >= min) return space;

@@ -775,8 +775,23 @@ export class SubtitleController {
 
   private attachDiscovery(): void {
     if (this.doc.body) {
-      this.mutationObserver = new MutationObserver(() => {
+      const hasMediaNode = (nodes: NodeList): boolean => {
+        for (let i = 0; i < nodes.length; i += 1) {
+          const node = nodes[i];
+          if (!node || node.nodeType !== Node.ELEMENT_NODE) continue;
+          const el = node as Element;
+          const tag = el.tagName.toUpperCase();
+          if (tag === 'VIDEO' || tag === 'TRACK') return true;
+          if (el.querySelector?.('video, track')) return true;
+        }
+        return false;
+      };
+      this.mutationObserver = new MutationObserver((mutations) => {
         if (this.scanTimer !== null) return;
+        const relevant = mutations.some(
+          (mutation) => hasMediaNode(mutation.addedNodes) || hasMediaNode(mutation.removedNodes),
+        );
+        if (!relevant) return;
         this.scanTimer = setTimeout(() => {
           this.scanTimer = null;
           const before = this.selectedVideoId;

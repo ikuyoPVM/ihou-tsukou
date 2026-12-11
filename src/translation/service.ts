@@ -153,7 +153,21 @@ export class TranslationService {
       workByChunk[chunkIndex] = items;
     });
 
-    const groups = groupWorkItems(pending);
+    // Deduplicate identical pieces within the same batch so repeated UI labels
+    // or subtitle lines are only translated once per request.
+    const uniquePending: WorkItem[] = [];
+    const duplicatesByKey = new Map<string, WorkItem[]>();
+    for (const item of pending) {
+      const existing = duplicatesByKey.get(item.cacheKey);
+      if (existing) {
+        existing.push(item);
+      } else {
+        duplicatesByKey.set(item.cacheKey, [item]);
+        uniquePending.push(item);
+      }
+    }
+
+    const groups = groupWorkItems(uniquePending);
     for (const group of groups) {
       if (signal?.aborted) throw new AppError('CANCELLED');
       const translations = await this.translateGroup(group, provider, options, signal);
@@ -162,12 +176,14 @@ export class TranslationService {
         if (translation === undefined) {
           throw new AppError('INVALID_RESPONSE', '模型返回结果未能覆盖全部段落。');
         }
-        item.cached = translation;
+        for (const dup of duplicatesByKey.get(item.cacheKey) ?? [item]) {
+          dup.cached = translation;
+        }
         this.cache.set(item.cacheKey, translation);
       }
     }
 
-    if (pending.length > 0) await this.cache.persist();
+    if (uniquePending.length > 0) await this.cache.persist();
 
     const translations = request.chunks.map((chunk, chunkIndex) => {
       if (!chunk.trim()) return chunk;

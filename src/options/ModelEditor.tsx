@@ -86,8 +86,8 @@ export function ModelEditor({ existing, onSaved, onCancel, onReload, notify }: P
       params,
       enabled,
       maxTokensField,
-      ...(temperature.trim() ? { temperature: Number(temperature) } : {}),
-      ...(maxTokens.trim() ? { maxTokens: Number(maxTokens) } : {}),
+      temperature: temperature.trim() ? Number(temperature) : null,
+      maxTokens: maxTokens.trim() ? Number(maxTokens) : null,
     };
     return input;
   }
