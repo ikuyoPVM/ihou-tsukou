@@ -137,7 +137,7 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
   const [fabPosition, setFabPosition] = useState<Position | null>(null);
   const [fabDock, setFabDock] = useState<FabDock | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [compact, setCompact] = useState(false);
+  const [compact, setCompact] = useState(true);
   const [hovering, setHovering] = useState(false);
   const elementRef = useRef<HTMLElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
@@ -153,7 +153,6 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
   const active = page?.active ?? false;
   const progress = progressOf(page);
   const statusLabel = active || hasChatModel ? STATUS_LABELS[status] : '尚未配置模型';
-  const positioned = Boolean(panelPosition || fabPosition || fabDock);
   let primaryLabel: string;
   if (!active) {
     primaryLabel = hasChatModel ? '翻译本页' : '配置模型';
@@ -257,7 +256,7 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
   useEffect(() => {
     if (
       !shouldArmIdleCollapse({
-        positioned,
+        positioned: true,
         dragging,
         hovering,
         open,
@@ -273,7 +272,7 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
       if (open) actionsRef.current.openQuick(false);
     }, PANEL_IDLE_MS);
     return () => window.clearTimeout(timer);
-  }, [compact, dragging, hovering, open, positioned]);
+  }, [compact, dragging, hovering, open]);
 
   function startDrag(event: ReactPointerEvent<HTMLElement>): void {
     if (event.button !== 0 || !event.isPrimary || dragRef.current) return;
