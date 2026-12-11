@@ -128,7 +128,7 @@ button { cursor: pointer; }
   color: white; font-size: 12px; font-weight: 750; letter-spacing: 0.01em;
   box-shadow: 0 8px 26px rgba(15, 118, 110, 0.34), 0 2px 7px rgba(15, 23, 42, 0.2);
   cursor: grab; touch-action: none; user-select: none;
-  transition: transform 110ms ease, box-shadow 110ms ease, left 120ms ease, top 120ms ease, padding 110ms ease, gap 110ms ease, border-radius 110ms ease;
+  transition: transform 70ms ease, box-shadow 70ms ease, left 90ms ease, top 90ms ease, padding 70ms ease, gap 70ms ease, border-radius 70ms ease;
 }
 .pgp-quick-fab[data-dragging="true"] {
   cursor: grabbing; transition: none;
@@ -140,7 +140,7 @@ button { cursor: pointer; }
 .pgp-quick-fab:active { transform: translateY(0); }
 .pgp-quick-fab-label {
   overflow: hidden; white-space: nowrap; max-width: 96px; opacity: 1;
-  transition: max-width 110ms ease, opacity 90ms ease;
+  transition: max-width 70ms ease, opacity 60ms ease;
 }
 .pgp-quick-fab[data-compact="true"] {
   padding: 6px; gap: 0; border-radius: 14px;

@@ -13,8 +13,8 @@ function rect(left: number, top: number, width = 300, height = 200) {
 }
 
 describe('edge parking detection', () => {
-  it('waits one second before shrinking', () => {
-    expect(PANEL_IDLE_MS).toBe(1000);
+  it('waits 400ms before shrinking', () => {
+    expect(PANEL_IDLE_MS).toBe(400);
   });
 
   it('recognises a widget flush against the left edge', () => {
