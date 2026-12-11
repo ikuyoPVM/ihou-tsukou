@@ -43,6 +43,8 @@ const CONTENT_COMMANDS = new Set<ContentCommand['type']>([
   'subtitles:translate',
   'subtitles:stop',
   'subtitles:startAsr',
+  'subtitles:liveCue',
+  'subtitles:tabAsrState',
   'subtitles:applySubtitlePrefs',
   'ui:showPanel',
 ]);
@@ -194,6 +196,12 @@ async function initialize(): Promise<void> {
           : {}),
       });
       return data.text;
+    },
+    startTabCapture: async () => {
+      await request<{ started: true; tabId: number }>({ type: 'asr.startTabCapture' });
+    },
+    stopTabCapture: async () => {
+      await request<{ stopped: true }>({ type: 'asr.stopTabCapture' });
     },
     onState: (state) => {
       store.update({ subtitleState: state, panelOpen: state.panelOpen });
@@ -717,6 +725,12 @@ async function initialize(): Promise<void> {
         break;
       case 'subtitles:startAsr':
         void subtitleController.startAsr().catch((error) => showToast('error', normalizeError(error).message));
+        break;
+      case 'subtitles:liveCue':
+        subtitleController.pushExternalLiveCue(command.original, command.translation, command.error);
+        break;
+      case 'subtitles:tabAsrState':
+        subtitleController.setTabAsrState(command.running, command.message);
         break;
       case 'subtitles:applySubtitlePrefs':
         subtitleController.applySubtitleStyle(command.style);

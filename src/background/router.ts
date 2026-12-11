@@ -94,6 +94,8 @@ function isReceiverMissing(error: unknown): boolean {
 export class BackgroundRouter {
   private readonly abortControllers = new Map<string, AbortController>();
   private readonly runtimeId: string;
+  private tabAsrTabId: number | null = null;
+  private tabAsrQueue: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: RouterDeps) {
     this.runtimeId = deps.runtimeId ?? chrome.runtime.id;
@@ -151,6 +153,15 @@ export class BackgroundRouter {
         case 'asr.transcribe':
           if (!content) throw new AppError('PERMISSION_DENIED');
           return ok(await this.transcribe(message, sender));
+        case 'asr.startTabCapture':
+          if (!ui && !content) throw new AppError('PERMISSION_DENIED');
+          return ok(await this.startTabCapture(sender, ui));
+        case 'asr.stopTabCapture':
+          if (!ui && !content) throw new AppError('PERMISSION_DENIED');
+          return ok(await this.stopTabCapture(content ? sender.tab?.id : undefined));
+        case 'offscreen.audioChunk':
+          this.requireUi(ui);
+          return ok(this.enqueueOffscreenChunk(message));
         case 'tab.getState':
           this.requireUi(ui);
           return ok(await this.getActiveTabState());
@@ -348,6 +359,187 @@ export class BackgroundRouter {
         this.abortControllers.delete(key);
       }
     }
+    if (this.tabAsrTabId === tabId) {
+      void this.stopTabCapture(tabId).catch(() => undefined);
+    }
+  }
+
+  private async ensureOffscreenDocument(): Promise<void> {
+    if (!chrome.offscreen?.createDocument) {
+      throw new AppError('AUDIO_UNAVAILABLE', '当前浏览器版本不支持 Offscreen 音频捕获。');
+    }
+    try {
+      const contexts = await chrome.runtime.getContexts?.({
+        contextTypes: ['OFFSCREEN_DOCUMENT' as chrome.runtime.ContextType],
+      });
+      if (contexts && contexts.length > 0) return;
+    } catch {
+      // Fall through to createDocument.
+    }
+    try {
+      await chrome.offscreen.createDocument({
+        url: 'offscreen.html',
+        reasons: [chrome.offscreen.Reason.USER_MEDIA],
+        justification: 'Capture active tab audio for real-time subtitle transcription and translation',
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (!/single offscreen document/i.test(msg)) {
+        throw new AppError('AUDIO_UNAVAILABLE', `无法创建音频捕获上下文：${msg}`);
+      }
+    }
+  }
+
+  private async startTabCapture(
+    sender: Sender,
+    fromUi: boolean,
+  ): Promise<{ started: true; tabId: number }> {
+    const settings = await this.deps.repository.load();
+    // Validate an audio model is configured before requesting tab audio.
+    taskAsrModel(settings);
+    let targetTabId = fromUi ? undefined : sender.tab?.id;
+    if (targetTabId === undefined) {
+      const tab = await this.queryActiveTab();
+      if (!tab || tab.id === undefined) {
+        throw new AppError('UNSUPPORTED_PAGE', '没有找到活动标签页。');
+      }
+      const reason = this.supportReason(tab);
+      if (reason) throw new AppError('UNSUPPORTED_PAGE', reason);
+      targetTabId = tab.id;
+    }
+    if (!chrome.tabCapture?.getMediaStreamId) {
+      throw new AppError('AUDIO_UNAVAILABLE', '当前浏览器不支持 tabCapture 标签页音频捕获。');
+    }
+    let streamId: string;
+    try {
+      streamId = await new Promise<string>((resolve, reject) => {
+        chrome.tabCapture.getMediaStreamId({ targetTabId }, (id) => {
+          const lastError = chrome.runtime.lastError;
+          if (lastError) reject(new Error(lastError.message));
+          else if (!id) reject(new Error('未能获取标签页音频流 ID。'));
+          else resolve(id);
+        });
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (/not been invoked|activeTab/i.test(msg)) {
+        throw new AppError(
+          'PERMISSION_DENIED',
+          '该站点限制页面内直接抓流。请点击浏览器右上角「意方通行」图标，点「标签页实时听译」即可在 Twitch 等任意站点实时翻译。',
+        );
+      }
+      throw new AppError('AUDIO_UNAVAILABLE', `无法捕获标签页音频：${msg}`);
+    }
+    await this.ensureOffscreenDocument();
+    const startRes = (await chrome.runtime.sendMessage({
+      type: 'offscreen.startTabAsr',
+      streamId,
+      tabId: targetTabId,
+      chunkSeconds: 4,
+    })) as { ok?: boolean; error?: string } | undefined;
+    if (!startRes?.ok) {
+      throw new AppError(
+        'AUDIO_UNAVAILABLE',
+        startRes?.error || 'Offscreen 音频捕获启动失败。',
+      );
+    }
+    this.tabAsrTabId = targetTabId;
+    await this.sendToTab(targetTabId, {
+      type: 'subtitles:tabAsrState',
+      running: true,
+      message: '已开启标签页实时听译（每 4 秒识别并翻译）。',
+    }).catch(() => undefined);
+    return { started: true, tabId: targetTabId };
+  }
+
+  private async stopTabCapture(tabId?: number): Promise<{ stopped: true }> {
+    const target = tabId ?? this.tabAsrTabId;
+    if (this.tabAsrTabId === target || tabId === undefined) {
+      this.tabAsrTabId = null;
+    }
+    void chrome.runtime
+      .sendMessage({ type: 'offscreen.stopTabAsr', ...(target != null ? { tabId: target } : {}) })
+      .catch(() => undefined);
+    if (target != null) {
+      void chrome.tabs
+        .sendMessage(target, {
+          type: 'subtitles:tabAsrState',
+          running: false,
+          message: '标签页实时听译已停止。',
+        } satisfies ContentCommand)
+        .catch(() => undefined);
+    }
+    return { stopped: true };
+  }
+
+  private enqueueOffscreenChunk(
+    message: RuntimeRequest & { type: 'offscreen.audioChunk' },
+  ): { received: true } {
+    const { tabId, audioBase64, mimeType } = message;
+    if (this.tabAsrTabId !== tabId) return { received: true };
+    this.tabAsrQueue = this.tabAsrQueue
+      .catch(() => undefined)
+      .then(async () => {
+        if (this.tabAsrTabId !== tabId) return;
+        const key = `${tabId}:tab-asr:${Date.now()}`;
+        const controller = new AbortController();
+        this.abortControllers.set(key, controller);
+        try {
+          const settings = await this.deps.repository.load();
+          const model = taskAsrModel(settings);
+          const provider = createAudioProvider(model) as AudioApiProvider;
+          const bytes = base64ToBytes(audioBase64);
+          if (bytes.byteLength === 0) return;
+          const language =
+            settings.languages.source && settings.languages.source !== 'auto'
+              ? settings.languages.source
+              : undefined;
+          const asrResult = await provider.transcribe(bytes, mimeType || 'audio/wav', {
+            language,
+            signal: controller.signal,
+          });
+          const text = asrResult.text.trim();
+          if (!text || this.tabAsrTabId !== tabId) return;
+          void chrome.tabs
+            .sendMessage(tabId, {
+              type: 'subtitles:liveCue',
+              original: text,
+            } satisfies ContentCommand)
+            .catch(() => undefined);
+          const translated = await this.deps.translation.translateBatch(
+            {
+              requestId: key,
+              task: 'subtitles',
+              chunks: [text],
+            },
+            controller.signal,
+          );
+          if (this.tabAsrTabId !== tabId) return;
+          void chrome.tabs
+            .sendMessage(tabId, {
+              type: 'subtitles:liveCue',
+              original: text,
+              translation: translated.translations[0]?.trim() || '',
+            } satisfies ContentCommand)
+            .catch(() => undefined);
+        } catch (error) {
+          if (this.tabAsrTabId !== tabId) return;
+          const normalized = normalizeError(error);
+          if (normalized.code === 'CANCELLED') return;
+          void chrome.tabs
+            .sendMessage(tabId, {
+              type: 'subtitles:liveCue',
+              original: '',
+              error: normalized.message,
+            } satisfies ContentCommand)
+            .catch(() => undefined);
+        } finally {
+          if (this.abortControllers.get(key) === controller) {
+            this.abortControllers.delete(key);
+          }
+        }
+      });
+    return { received: true };
   }
 
   private reportState(

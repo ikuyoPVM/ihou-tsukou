@@ -59,6 +59,8 @@ export interface SubtitleControllerDeps {
   onState: (state: SubtitleState) => void;
   onOverlay: (data: SubtitleOverlayData | null) => void;
   transcribe?: (audio: ArrayBuffer, mimeType: string) => Promise<string>;
+  startTabCapture?: () => Promise<void>;
+  stopTabCapture?: () => Promise<void>;
 }
 
 interface VideoSubtitleSession {
@@ -81,6 +83,7 @@ export class SubtitleController {
   private panelOpen = false;
   private translating = false;
   private asrRunning = false;
+  private tabAsrActive = false;
   private asrChunker: AudioChunker | null = null;
   private asrQueue: Promise<void> = Promise.resolve();
   private asrGeneration = 0;
@@ -594,6 +597,18 @@ export class SubtitleController {
       this.asrRunning = false;
       this.restoreNativeModes();
       await chunker.stop().catch(() => undefined);
+      if (this.deps.startTabCapture) {
+        try {
+          await this.deps.startTabCapture();
+          return;
+        } catch (tabError) {
+          const normalized = normalizeError(tabError);
+          this.lastError = normalized.toShape();
+          this.lastMessage = normalized.message;
+          this.emit();
+          throw normalized;
+        }
+      }
       const normalized = normalizeError(error);
       this.lastError = normalized.toShape();
       this.lastMessage = normalized.message;
@@ -615,9 +630,83 @@ export class SubtitleController {
     void this.stopAsr('视频播放结束，语音识别已停止。');
   };
 
+  setTabAsrState(running: boolean, message?: string): void {
+    if (running) {
+      this.teardownLiveCaptions();
+      this.cancelTranslation();
+      this.restoreNativeModes();
+      if (!this.selectedVideo()) this.refreshVideos();
+      const session = this.ensureSession();
+      session.source = 'asr';
+      session.selectedTrackIndex = null;
+      session.trackModes = new Map();
+      session.cues = [];
+      this.tabAsrActive = true;
+      this.asrRunning = true;
+      this.enabled = true;
+      this.lastError = null;
+      this.lastMessage = message ?? '已开启标签页实时听译（每 4 秒识别并翻译）。';
+      this.hideNativeTrackIfNeeded();
+      this.startSync();
+      this.syncOverlay(true);
+      this.emit();
+      return;
+    }
+    this.tabAsrActive = false;
+    this.asrRunning = false;
+    if (message) this.lastMessage = message;
+    this.emit();
+  }
+
+  pushExternalLiveCue(original: string, translation?: string, error?: string): void {
+    if (error) {
+      this.lastError = { code: 'ASR_FAILED', message: error, retryable: true };
+      this.lastMessage = `实时听译提示：${error}`;
+      this.emit();
+      return;
+    }
+    const text = original.trim();
+    if (!text) return;
+    if (!this.selectedVideo()) this.refreshVideos();
+    const session = this.currentSession() ?? this.ensureSession();
+    const video = this.selectedVideo();
+    const nowTime = video?.currentTime ?? 0;
+    const last = session.cues[session.cues.length - 1];
+    let cue: SubtitleCue;
+    if (last && last.original === text) {
+      cue = last;
+      if (translation?.trim()) {
+        cue.translation = translation.trim();
+        cue.status = 'translated';
+      }
+    } else {
+      cue = {
+        id: `tab-asr-${Date.now()}-${session.cues.length + 1}`,
+        start: Math.max(0, nowTime - 4),
+        end: nowTime + 2,
+        original: text,
+        ...(translation?.trim()
+          ? { translation: translation.trim(), status: 'translated' as const }
+          : { status: 'pending' as const }),
+      };
+      session.cues.push(cue);
+      if (session.cues.length > 500) session.cues.splice(0, session.cues.length - 500);
+    }
+    this.liveAsrCue = cue;
+    this.liveAsrAt = Date.now();
+    this.lastError = null;
+    this.lastMessage = `标签页实时听译中 · 已识别 ${session.cues.length} 条。`;
+    this.syncOverlay(true);
+    this.emit();
+  }
+
   private teardownAsr(preserveLiveCue = false): void {
     this.asrGeneration += 1;
     this.asrRunning = false;
+    if (this.tabAsrActive) {
+      this.tabAsrActive = false;
+      void this.deps.stopTabCapture?.().catch(() => undefined);
+    }
     if (!preserveLiveCue) {
       this.liveAsrCue = null;
       this.liveAsrAt = 0;

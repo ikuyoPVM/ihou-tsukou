@@ -45,6 +45,8 @@ export type ContentCommand =
   | { type: 'subtitles:translate'; modelId?: string }
   | { type: 'subtitles:stop' }
   | { type: 'subtitles:startAsr' }
+  | { type: 'subtitles:liveCue'; original: string; translation?: string; error?: string }
+  | { type: 'subtitles:tabAsrState'; running: boolean; message?: string }
   | { type: 'subtitles:applySubtitlePrefs'; style: Partial<SubtitlePrefs['style']> }
   | { type: 'ui:showPanel'; open: boolean };
 
@@ -65,6 +67,9 @@ export type RuntimeRequest =
   | { type: 'translate.cancel'; requestId: string }
   | { type: 'translate.subtitles'; request: SubtitleTranslationRequest }
   | { type: 'asr.transcribe'; audioBase64: string; mimeType: string; language?: string; modelId?: string }
+  | { type: 'asr.startTabCapture' }
+  | { type: 'asr.stopTabCapture' }
+  | { type: 'offscreen.audioChunk'; tabId: number; audioBase64: string; mimeType: string }
   | { type: 'tab.getState' }
   | { type: 'tab.command'; command: ContentCommand }
   | { type: 'tab.stateReport'; page: PageState; subtitle: SubtitleState; url: string; title: string }
@@ -91,6 +96,9 @@ export interface RuntimeResponses {
   'translate.cancel': { cancelled: boolean };
   'translate.subtitles': TranslateBatchData;
   'asr.transcribe': AsrTranscription;
+  'asr.startTabCapture': { started: true; tabId: number };
+  'asr.stopTabCapture': { stopped: true };
+  'offscreen.audioChunk': { received: true };
   'tab.getState': ActiveTabState;
   'tab.command': ContentPageSnapshot;
   'tab.stateReport': { stored: boolean };

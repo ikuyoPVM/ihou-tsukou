@@ -267,6 +267,27 @@ export function PopupApp() {
     await runCommand({ type: 'subtitles:openPanel' }, true);
   }
 
+  async function toggleTabAsr(): Promise<void> {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      if (subtitle?.asrRunning) {
+        await request<{ stopped: true }>({ type: 'asr.stopTabCapture' });
+        setNotice('已停止标签页实时听译。');
+      } else {
+        await request<{ started: true; tabId: number }>({ type: 'asr.startTabCapture' });
+        setNotice('已开启标签页实时听译（支持 Twitch / 跨域视频）。');
+        window.setTimeout(() => window.close(), 300);
+      }
+      await refreshTabState();
+    } catch (asrError) {
+      setError(normalizeError(asrError).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function openOptions(): Promise<void> {
     await chrome.runtime.openOptionsPage();
   }
@@ -530,6 +551,14 @@ export function PopupApp() {
                 </div>
                 {subtitle.message && <div className="tiny muted">{subtitle.message}</div>}
                 {subtitle.error && <div className="notice" data-tone="error">{subtitle.error.message}</div>}
+                <button
+                  type="button"
+                  className={subtitle.asrRunning ? 'btn btn-block' : 'btn btn-primary btn-block'}
+                  disabled={busy}
+                  onClick={() => void toggleTabAsr()}
+                >
+                  {subtitle.asrRunning ? '停止标签页实时听译' : '标签页实时听译（Twitch / 跨域）'}
+                </button>
                 <button
                   type="button"
                   className="btn btn-block"
