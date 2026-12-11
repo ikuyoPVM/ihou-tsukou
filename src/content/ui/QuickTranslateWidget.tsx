@@ -289,12 +289,6 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
       height: rect.height,
       moved: false,
     };
-    setDragging(true);
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // Pointer capture can fail if the pointer was released between events.
-    }
   }
 
   function moveDrag(event: ReactPointerEvent<HTMLElement>): void {
@@ -302,7 +296,15 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
     if (!drag || drag.pointerId !== event.pointerId) return;
     const dx = event.clientX - drag.startX;
     const dy = event.clientY - drag.startY;
-    if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+    if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 3) {
+      drag.moved = true;
+      setDragging(true);
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // Pointer capture can fail if the pointer was released between events.
+      }
+    }
     if (!drag.moved) return;
     const maxLeft = Math.max(EDGE_MARGIN, viewportWidth() - drag.width - EDGE_MARGIN);
     const maxTop = Math.max(EDGE_MARGIN, viewportHeight() - drag.height - EDGE_MARGIN);
