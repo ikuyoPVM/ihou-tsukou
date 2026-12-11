@@ -268,4 +268,41 @@ describe('OpenAI-compatible transport', () => {
     ]);
     expect(mtResult.content).toBe('你好');
   });
+
+  it('transcribes omni audio models via /chat/completions input_audio and falls back on 404', async () => {
+    const seenUrls: string[] = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      seenUrls.push(url);
+      if (url.endsWith('/audio/transcriptions')) {
+        return new Response('', { status: 404 });
+      }
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as {
+        messages?: Array<{ content?: Array<{ type?: string; input_audio?: { format?: string } }> }>;
+      };
+      const audioPart = parsed.messages?.[0]?.content?.find((part) => part.type === 'input_audio');
+      expect(audioPart?.input_audio?.format).toBe('wav');
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: 'Hello from omni' } }] }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    };
+
+    const omni = createAudioProvider(
+      model({ baseUrl, protocol: 'openai-audio', modelId: 'qwen3.5-omni-flash' }),
+      { fetchImpl: mockFetch },
+    );
+    const r1 = await omni.transcribe(createSilentWav(0.1), 'audio/wav');
+    expect(r1.text).toBe('Hello from omni');
+    expect(seenUrls).toEqual([`${baseUrl}/chat/completions`]);
+
+    seenUrls.length = 0;
+    const fallback = createAudioProvider(
+      model({ baseUrl, protocol: 'openai-audio', modelId: 'custom-asr' }),
+      { fetchImpl: mockFetch },
+    );
+    const r2 = await fallback.transcribe(createSilentWav(0.1), 'audio/wav');
+    expect(r2.text).toBe('Hello from omni');
+    expect(seenUrls).toEqual([`${baseUrl}/audio/transcriptions`, `${baseUrl}/chat/completions`]);
+  });
 });

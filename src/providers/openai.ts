@@ -1,7 +1,7 @@
 import { DEFAULT_TIMEOUT_MS } from '../shared/constants';
 import { AppError, normalizeError } from '../shared/errors';
 import type { ModelConfig, TestModelResult } from '../shared/types';
-import { createSilentWav } from '../shared/wav';
+import { arrayBufferToBase64, createSilentWav } from '../shared/wav';
 import type {
   AudioApiProvider,
   AudioTranscriptionOptions,
@@ -35,6 +35,10 @@ interface ChatApiResponse {
 
 export function isQwenMtModel(modelId: string): boolean {
   return /^qwen-mt/i.test(modelId.trim());
+}
+
+export function isOmniAudioModel(modelId: string): boolean {
+  return /(?:omni|audio-preview)/i.test(modelId.trim());
 }
 
 interface AudioApiResponse {
@@ -334,6 +338,9 @@ export class OpenAICompatibleProvider implements ModelApiProvider, AudioApiProvi
     if (this.model.protocol !== 'openai-audio') {
       throw new AppError('UNSUPPORTED_PROTOCOL', '该配置不是音频转写协议。');
     }
+    if (isOmniAudioModel(this.model.modelId)) {
+      return this.transcribeViaChatAudio(audio, mimeType, options);
+    }
     const url = resolveApiUrl(this.model.baseUrl, '/audio/transcriptions');
     const form = new FormData();
     const copy = new Uint8Array(audio.byteLength);
@@ -358,6 +365,11 @@ export class OpenAICompatibleProvider implements ModelApiProvider, AudioApiProvi
       throw normalizeError(error);
     }
     const raw = await readResponseText(response);
+    if (response.status === 404) {
+      // Some OpenAI-compatible gateways do not expose /audio/transcriptions
+      // and instead accept input_audio via /chat/completions.
+      return this.transcribeViaChatAudio(audio, mimeType, options);
+    }
     if (!response.ok) throw classifyHttpFailure(response.status, raw, this.secrets);
     let parsed: AudioApiResponse | null = null;
     try {
@@ -376,5 +388,64 @@ export class OpenAICompatibleProvider implements ModelApiProvider, AudioApiProvi
     // A 200 response with {"text": ""} is valid (for example silent audio) and
     // should not turn the connectivity test into a false failure.
     return { text };
+  }
+
+  private async transcribeViaChatAudio(
+    audio: Uint8Array,
+    mimeType: string,
+    options: AudioTranscriptionOptions = {},
+  ): Promise<AudioTranscriptionResult> {
+    const url = resolveApiUrl(this.model.baseUrl, '/chat/completions');
+    const copy = new Uint8Array(audio.byteLength);
+    copy.set(audio);
+    const safeMime = mimeType || 'audio/wav';
+    const format = safeMime.includes('mp3') ? 'mp3' : 'wav';
+    const base64 = arrayBufferToBase64(copy.buffer);
+    const instruction = options.language
+      ? `Transcribe the speech in this audio accurately in ${options.language}. Output ONLY the spoken transcript text with no explanation. If there is no speech or only silence, output an empty string.`
+      : 'Transcribe the speech in this audio accurately in its original language. Output ONLY the spoken transcript text with no explanation. If there is no speech or only silence, output an empty string.';
+    const body: Record<string, unknown> = {
+      ...this.model.params,
+      model: this.model.modelId,
+      stream: false,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'input_audio',
+              input_audio: {
+                data: `data:${safeMime};base64,${base64}`,
+                format,
+              },
+            },
+            { type: 'text', text: instruction },
+          ],
+        },
+      ],
+    };
+    let response: Response;
+    try {
+      response = await this.request(
+        url,
+        {
+          method: 'POST',
+          headers: providerHeaders(this.model, { 'Content-Type': 'application/json' }),
+          body: JSON.stringify(body),
+        },
+        options.signal,
+      );
+    } catch (error) {
+      throw normalizeError(error);
+    }
+    const raw = await readResponseText(response);
+    if (!response.ok) throw classifyHttpFailure(response.status, raw, this.secrets);
+    const json = await parseJsonResponse<ChatApiResponse>(response, this.secrets, raw);
+    const choice = json.choices?.[0];
+    const content = contentToText(choice?.message?.content) ?? contentToText(choice?.text);
+    if (typeof content !== 'string') {
+      throw new AppError('INVALID_RESPONSE', '多模态语音识别接口响应中缺少有效文本内容。');
+    }
+    return { text: content.trim() };
   }
 }
