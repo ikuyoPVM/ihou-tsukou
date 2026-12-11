@@ -24,7 +24,7 @@ export interface AudioChunkerOptions {
 export class AudioChunker {
   private context: AudioContext | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
-  private processor: ScriptProcessorNode | null = null;
+  private workletNode: AudioWorkletNode | null = null;
   private sink: GainNode | null = null;
   private stream: MediaStream | null = null;
   private pcm: Float32Array[] = [];
@@ -68,21 +68,37 @@ export class AudioChunker {
     const AudioContextCtor =
       window.AudioContext ??
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioContextCtor) {
+    if (!AudioContextCtor || typeof AudioWorkletNode === 'undefined') {
       this.cleanupStream();
-      throw new AppError('AUDIO_UNAVAILABLE', '当前浏览器不支持 Web Audio。');
+      throw new AppError('AUDIO_UNAVAILABLE', '当前浏览器不支持 AudioWorklet 音频捕获。');
     }
     try {
       this.context = new AudioContextCtor();
       if (this.context.state === 'suspended') await this.context.resume();
+      if (!this.context.audioWorklet) {
+        throw new AppError('AUDIO_UNAVAILABLE', '当前页面上下文不支持 AudioWorklet。');
+      }
+      const workletUrl =
+        typeof chrome !== 'undefined' && chrome.runtime?.getURL
+          ? chrome.runtime.getURL('audio-worklet.js')
+          : '/audio-worklet.js';
+      await this.context.audioWorklet.addModule(workletUrl);
       this.source = this.context.createMediaStreamSource(audioStream);
-      this.processor = this.context.createScriptProcessor(4096, 1, 1);
+      this.workletNode = new AudioWorkletNode(this.context, 'ihou-pcm-processor', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        channelCount: 1,
+      });
       this.sink = this.context.createGain();
       this.sink.gain.value = 0;
-      this.source.connect(this.processor);
-      this.processor.connect(this.sink);
+      this.source.connect(this.workletNode);
+      this.workletNode.connect(this.sink);
       this.sink.connect(this.context.destination);
-      this.processor.onaudioprocess = (event) => this.handleAudio(event);
+      this.workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
+        if (event.data instanceof Float32Array) {
+          this.handleSamples(event.data);
+        }
+      };
       this.bufferedSamples = 0;
       this.pcm = [];
       this.silentChunks = 0;
@@ -102,10 +118,10 @@ export class AudioChunker {
     if (!this.running && !this.context) return;
     this.running = false;
     if (this.bufferedSamples > this.targetRate) this.flushChunk();
-    if (this.processor) {
-      this.processor.onaudioprocess = null;
+    if (this.workletNode) {
+      this.workletNode.port.onmessage = null;
       try {
-        this.processor.disconnect();
+        this.workletNode.disconnect();
       } catch {
         // Already disconnected.
       }
@@ -121,7 +137,7 @@ export class AudioChunker {
     }
     this.context = null;
     this.source = null;
-    this.processor = null;
+    this.workletNode = null;
     this.sink = null;
     this.cleanupStream();
     this.pcm = [];
@@ -141,9 +157,8 @@ export class AudioChunker {
     this.stream = null;
   }
 
-  private handleAudio(event: AudioProcessingEvent): void {
+  private handleSamples(input: Float32Array): void {
     if (!this.running || !this.context) return;
-    const input = event.inputBuffer.getChannelData(0);
     const resampled = resampleLinear(input, this.context.sampleRate, this.targetRate);
     this.pcm.push(resampled);
     this.bufferedSamples += resampled.length;

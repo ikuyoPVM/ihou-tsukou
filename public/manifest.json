@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "意方通行",
-  "version": "0.3.9",
+  "version": "0.3.10",
   "description": "意方通行：AI 网页与视频字幕翻译，支持双语对照、划词翻译、原生字幕与 SRT/VTT 导入。",
   "minimum_chrome_version": "114",
   "permissions": ["storage", "activeTab", "scripting"],
@@ -61,6 +61,12 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
+  "web_accessible_resources": [
+    {
+      "resources": ["audio-worklet.js"],
+      "matches": ["http://*/*", "https://*/*"]
+    }
+  ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"
   }
