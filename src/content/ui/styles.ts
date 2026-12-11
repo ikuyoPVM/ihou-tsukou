@@ -120,7 +120,7 @@ button { cursor: pointer; }
 .pgp-pill:hover { border-color: var(--pgp-accent); color: var(--pgp-accent-strong); }
 .pgp-cc { font-size: 10px; font-weight: 800; border: 1px solid currentColor; border-radius: 3px; padding: 1px 3px; letter-spacing: -0.03em; }
 .pgp-quick-fab {
-  position: fixed; right: 18px; bottom: 18px; z-index: 4; pointer-events: auto;
+  position: fixed; right: 12px; top: 30vh; bottom: auto; z-index: 4; pointer-events: auto;
   display: flex; align-items: center; gap: 8px;
   border: 1px solid color-mix(in srgb, var(--pgp-accent) 45%, transparent);
   border-radius: 999px; padding: 7px 14px 7px 7px;
@@ -153,7 +153,7 @@ button { cursor: pointer; }
   font-size: 13px; font-weight: 800;
 }
 .pgp-quick-panel {
-  position: fixed; right: 18px; bottom: 18px; z-index: 4; pointer-events: auto;
+  position: fixed; right: 12px; top: clamp(12px, calc(30vh - 120px), calc(100vh - 340px)); bottom: auto; z-index: 4; pointer-events: auto;
   width: min(330px, calc(100vw - 24px)); max-height: min(76vh, 590px); overflow: auto;
   background: var(--pgp-bg); color: var(--pgp-text);
   border: 1px solid var(--pgp-border); border-radius: 18px;
@@ -225,8 +225,8 @@ button { cursor: pointer; }
 .pgp-empty { padding: 14px; border: 1px dashed var(--pgp-border); border-radius: 10px; text-align: center; color: var(--pgp-muted); font-size: 12px; }
 @media (max-width: 520px) {
   .pgp-panel { top: 8px; right: 8px; width: calc(100vw - 16px); max-height: 80vh; }
-  .pgp-quick-panel { right: 12px; bottom: 12px; width: calc(100vw - 24px); max-height: 72vh; }
-  .pgp-quick-fab { right: 12px; bottom: 12px; }
+  .pgp-quick-panel { right: 12px; top: clamp(12px, calc(30vh - 120px), calc(100vh - 340px)); bottom: auto; width: calc(100vw - 24px); max-height: 72vh; }
+  .pgp-quick-fab { right: 12px; top: 30vh; bottom: auto; }
   .pgp-pill { right: 12px; bottom: 70px; }
 }
 `;

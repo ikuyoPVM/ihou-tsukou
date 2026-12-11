@@ -360,13 +360,8 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
     const element = elementRef.current;
     if (element) {
       const rect = element.getBoundingClientRect();
-      // Keep the initial bottom-right CSS position untouched until the pill has
-      // actually been parked. Once parked, the panel grows inward from that edge.
-      setPanelPosition(
-        fabDock || fabPosition
-          ? expandedPosition(rect, panelSizeRef.current)
-          : null,
-      );
+      // Expand inward from the pill's current edge (defaulting to upper-right).
+      setPanelPosition(expandedPosition(rect, panelSizeRef.current));
     }
     actions.openQuick(true);
   }
