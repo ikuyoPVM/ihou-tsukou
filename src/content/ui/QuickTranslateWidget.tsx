@@ -5,7 +5,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import type { PageState, PageTranslationMode } from '../../shared/types';
+import type { PageState, PageTranslationMode, SubtitleState } from '../../shared/types';
 import { PANEL_IDLE_MS, isRectAtViewportEdge, shouldArmIdleCollapse } from './panel-idle';
 import type { UiActions } from './store';
 
@@ -24,6 +24,7 @@ const FALLBACK_PANEL_SIZE = { width: 330, height: 310 };
 
 interface Props {
   page: PageState | null;
+  subtitle: SubtitleState | null;
   mode: PageTranslationMode;
   open: boolean;
   hasChatModel: boolean;
@@ -132,7 +133,7 @@ function progressOf(page: PageState | null): number {
   return Math.min(99, Math.round((page.completed / page.total) * 100));
 }
 
-export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }: Props) {
+export function QuickTranslateWidget({ page, subtitle, mode, open, hasChatModel, actions }: Props) {
   const [panelPosition, setPanelPosition] = useState<Position | null>(null);
   const [fabPosition, setFabPosition] = useState<Position | null>(null);
   const [fabDock, setFabDock] = useState<FabDock | null>(null);
@@ -453,7 +454,16 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
   }
 
   const showDoneBadge = active && status === 'done';
+  const hasVideo = Boolean(subtitle && subtitle.videoCount > 0);
   const currentSide: DockSide = fabDock?.side ?? 'right';
+
+  function openSubtitleFromFab(): void {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    actions.openPanel(true);
+  }
 
   if (!open) {
     return (
@@ -499,6 +509,19 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
             </span>
           )}
         </button>
+        {hasVideo && (
+          <button
+            type="button"
+            className="pgp-quick-fab-more pgp-quick-fab-cc"
+            data-active={Boolean(subtitle?.enabled)}
+            onClick={openSubtitleFromFab}
+            aria-label="视频字幕翻译"
+            title={subtitle?.enabled ? '视频字幕已开启（点击打开字幕面板）' : '打开视频字幕翻译面板'}
+            data-quick-subtitle-toggle="true"
+          >
+            <span className="pgp-cc">CC</span>
+          </button>
+        )}
         <button
           type="button"
           className="pgp-quick-fab-more"

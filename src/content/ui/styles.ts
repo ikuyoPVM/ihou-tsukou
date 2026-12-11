@@ -172,6 +172,11 @@ button { cursor: pointer; }
   border-color: var(--pgp-accent); color: var(--pgp-accent-strong);
   transform: translateY(-1px);
 }
+.pgp-quick-fab-cc[data-active="true"] {
+  border-color: var(--pgp-accent);
+  color: var(--pgp-accent-strong);
+  background: color-mix(in srgb, var(--pgp-accent) 14%, var(--pgp-bg));
+}
 .pgp-quick-fab-more-icon { font-size: 15px; line-height: 1; }
 .pgp-quick-fab[data-compact="true"] .pgp-quick-fab-more {
   height: 0; max-height: 0; opacity: 0; padding: 0; border-width: 0;
