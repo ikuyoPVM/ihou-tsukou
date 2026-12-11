@@ -8,7 +8,7 @@
  */
 
 /** How long a parked widget may sit untouched before it shrinks. */
-export const PANEL_IDLE_MS = 3000;
+export const PANEL_IDLE_MS = 1000;
 
 /** Rounding slack for the edge comparison, in CSS pixels. */
 export const EDGE_TOLERANCE_PX = 1.5;

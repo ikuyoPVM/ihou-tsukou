@@ -432,7 +432,7 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
         aria-haspopup="dialog"
         aria-expanded={false}
         aria-label="快速翻译"
-        title="快速翻译（可拖动，靠近边缘自动吸附，吸附后 3 秒自动收起）"
+        title="快速翻译（可拖动，靠近边缘自动吸附，离开后 1 秒自动收起）"
         data-quick-open="true"
       >
         <span className="pgp-quick-fab-mark">译</span>
@@ -571,7 +571,7 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
       {!page?.error && page?.message && <div className="pgp-success">{page.message}</div>}
 
       <div className="pgp-quick-tip">
-        拖动面板或悬浮按钮可移动，靠近边缘会自动吸附；吸附到边缘后停留 3 秒会自动缩小收起，鼠标移上去即可展开。选中文字可划词翻译；快捷键 Alt+A
+        拖动面板或悬浮按钮可移动，靠近边缘会自动吸附；鼠标离开后 1 秒会自动缩小收起，移上去即可展开。选中文字可划词翻译；快捷键 Alt+A
         翻译，Alt+Shift+A 恢复原文。
       </div>
     </section>
