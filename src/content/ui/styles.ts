@@ -132,46 +132,50 @@ button { cursor: pointer; }
 }
 .pgp-quick-fab[data-compact="true"] { gap: 0; }
 .pgp-quick-fab-main {
-  display: inline-flex; align-items: center; gap: 7px;
+  position: relative;
+  display: inline-flex; align-items: center; justify-content: center;
   border: 1px solid color-mix(in srgb, var(--pgp-accent) 45%, transparent);
-  border-radius: 999px; padding: 6px 13px 6px 6px;
+  border-radius: 14px; padding: 5px;
   background: linear-gradient(135deg, var(--pgp-accent), #2563eb);
-  color: white; font-size: 12px; font-weight: 750; letter-spacing: 0.01em;
-  box-shadow: 0 8px 24px rgba(15, 118, 110, 0.34), 0 2px 7px rgba(15, 23, 42, 0.2);
-  transition: transform 70ms ease, box-shadow 70ms ease, padding 70ms ease, gap 70ms ease, border-radius 70ms ease;
+  color: white; font-size: 12px; font-weight: 750;
+  box-shadow: 0 6px 18px rgba(15, 118, 110, 0.3), 0 2px 6px rgba(15, 23, 42, 0.2);
+  transition: transform 70ms ease, box-shadow 70ms ease;
 }
 .pgp-quick-fab-main:hover {
   transform: translateY(-1px);
-  box-shadow: 0 11px 28px rgba(15, 118, 110, 0.42), 0 2px 8px rgba(15, 23, 42, 0.22);
+  box-shadow: 0 10px 24px rgba(15, 118, 110, 0.42), 0 2px 8px rgba(15, 23, 42, 0.22);
 }
 .pgp-quick-fab-main:active { transform: translateY(0); }
+.pgp-quick-fab-badge {
+  position: absolute; right: -4px; bottom: -4px;
+  width: 16px; height: 16px; border-radius: 999px;
+  display: grid; place-items: center;
+  font-size: 10px; font-weight: 800; line-height: 1; color: white;
+  border: 1.5px solid var(--pgp-surface);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.26);
+  pointer-events: none;
+  transition: background 90ms ease, transform 90ms ease;
+}
+.pgp-quick-fab-badge[data-kind="done"] { background: #10b981; }
+.pgp-quick-fab-badge[data-kind="reset"] { background: #0284c7; font-size: 11px; }
 .pgp-quick-fab-more {
-  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  overflow: hidden; white-space: nowrap; max-height: 36px; opacity: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+  overflow: hidden; width: 39px; height: 39px; max-height: 39px; opacity: 1;
   transform: translateY(0) scale(1);
   border: 1px solid var(--pgp-border); background: var(--pgp-bg);
-  color: var(--pgp-text); border-radius: 999px; padding: 6px 12px;
-  font-size: 11px; font-weight: 700; backdrop-filter: blur(14px);
-  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16), 0 1px 5px rgba(15, 23, 42, 0.1);
-  transition: max-height 70ms ease, opacity 60ms ease, padding 70ms ease, border-width 70ms ease, transform 70ms ease, border-color 100ms ease, color 100ms ease;
+  color: var(--pgp-text); border-radius: 14px; padding: 0;
+  font-size: 15px; font-weight: 700; backdrop-filter: blur(14px);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.16), 0 1px 5px rgba(15, 23, 42, 0.1);
+  transition: max-height 70ms ease, height 70ms ease, opacity 60ms ease, border-width 70ms ease, transform 70ms ease, border-color 100ms ease, color 100ms ease;
 }
 .pgp-quick-fab-more:hover {
   border-color: var(--pgp-accent); color: var(--pgp-accent-strong);
   transform: translateY(-1px);
 }
-.pgp-quick-fab-more-icon { font-size: 12px; line-height: 1; }
-.pgp-quick-fab-label {
-  overflow: hidden; white-space: nowrap; max-width: 96px; opacity: 1;
-  transition: max-width 70ms ease, opacity 60ms ease;
-}
-.pgp-quick-fab[data-compact="true"] .pgp-quick-fab-main {
-  padding: 5px; gap: 0; border-radius: 14px;
-  box-shadow: 0 6px 18px rgba(15, 118, 110, 0.28), 0 1px 5px rgba(15, 23, 42, 0.18);
-}
-.pgp-quick-fab[data-compact="true"] .pgp-quick-fab-label { max-width: 0; opacity: 0; }
+.pgp-quick-fab-more-icon { font-size: 15px; line-height: 1; }
 .pgp-quick-fab[data-compact="true"] .pgp-quick-fab-more {
-  max-height: 0; opacity: 0; padding: 0; border-width: 0;
-  pointer-events: none; transform: translateY(-6px) scale(0.92);
+  height: 0; max-height: 0; opacity: 0; padding: 0; border-width: 0;
+  pointer-events: none; transform: translateY(-6px) scale(0.9);
 }
 .pgp-quick-fab-mark {
   width: 27px; height: 27px; border-radius: 8px; display: grid; place-items: center;

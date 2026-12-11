@@ -452,6 +452,7 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
     quickActionLabel = '恢复原文';
   }
 
+  const showDoneBadge = active && status === 'done';
   const currentSide: DockSide = fabDock?.side ?? 'right';
 
   if (!open) {
@@ -475,7 +476,6 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
         onLostPointerCapture={(event) => {
           if (dragRef.current) finishDrag(event);
         }}
-        title="点击直接翻译；悬停展开两个独立按钮；可拖动吸附边缘"
         data-quick-open="true"
       >
         <button
@@ -483,12 +483,21 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
           className="pgp-quick-fab-main"
           onClick={handleQuickAction}
           aria-label={quickActionLabel}
+          title={quickActionLabel}
           data-quick-instant="true"
         >
           <span className="pgp-quick-fab-mark">
             {status === 'translating' ? <span className="pgp-fab-spinner" /> : '译'}
           </span>
-          <span className="pgp-quick-fab-label">{quickActionLabel}</span>
+          {showDoneBadge && (
+            <span
+              className="pgp-quick-fab-badge"
+              data-kind={hovering ? 'reset' : 'done'}
+              aria-hidden="true"
+            >
+              {hovering ? '⟳' : '✓'}
+            </span>
+          )}
         </button>
         <button
           type="button"
@@ -501,7 +510,6 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
           data-quick-panel-toggle="true"
         >
           <span className="pgp-quick-fab-more-icon">⚙</span>
-          <span>展开面板</span>
         </button>
       </div>
     );
