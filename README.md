@@ -1,4 +1,4 @@
-# 意方通行 · Ihou Tsukou
+# 意方通行 · ihou tsukou
 
 意方通行（English name: **Ihou Tsukou**）是一个可加载到 Chrome / Edge 的 Manifest V3 扩展，用用户自己配置的 OpenAI 兼容模型翻译网页、划词文本和视频字幕。界面以中文为主，支持浅色 / 深色主题。
 
