@@ -1,7 +1,7 @@
 {
   "name": "ihou-tsukou",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Ihou Tsukou (意方通行) - AI-powered webpage and subtitle translator for Chrome/Edge (Manifest V3)",
   "type": "module",
   "scripts": {

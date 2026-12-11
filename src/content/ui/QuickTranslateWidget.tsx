@@ -439,16 +439,18 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
   if (!hasChatModel) {
     quickActionLabel = '配置模型';
   } else if (!active) {
-    quickActionLabel = '翻译';
+    quickActionLabel = '快速翻译';
   } else if (status === 'translating') {
     quickActionLabel = progress > 0 ? `${progress}% 暂停` : '暂停';
   } else if (status === 'paused') {
-    quickActionLabel = '继续';
+    quickActionLabel = '继续翻译';
   } else if (status === 'error') {
-    quickActionLabel = '重试';
+    quickActionLabel = '重试翻译';
   } else {
     quickActionLabel = '恢复原文';
   }
+
+  const currentSide: DockSide = fabDock?.side ?? 'right';
 
   if (!open) {
     return (
@@ -461,6 +463,7 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
         style={fabStyle}
         data-dragging={dragging}
         data-compact={compact}
+        data-side={currentSide}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
         onPointerDown={startDrag}
@@ -470,7 +473,7 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
         onLostPointerCapture={(event) => {
           if (dragRef.current) finishDrag(event);
         }}
-        title="点击直接翻译；悬停展开更多选项；可拖动吸附边缘"
+        title="点击直接翻译；悬停展开两个独立按钮；可拖动吸附边缘"
         data-quick-open="true"
       >
         <button
@@ -492,10 +495,11 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
           aria-haspopup="dialog"
           aria-expanded={false}
           aria-label="展开面板"
-          title="展开面板（切换双语/替换模式与更多设置）"
+          title="展开完整面板（切换双语/替换模式与更多设置）"
           data-quick-panel-toggle="true"
         >
-          面板
+          <span className="pgp-quick-fab-more-icon">⚙</span>
+          <span>展开面板</span>
         </button>
       </div>
     );
