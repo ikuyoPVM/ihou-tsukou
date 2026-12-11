@@ -407,10 +407,52 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
     setHovering(false);
   }
 
+  function handleQuickAction(): void {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    if (!hasChatModel) {
+      actions.openOptions();
+      return;
+    }
+    if (!active) {
+      actions.startQuickTranslation();
+      return;
+    }
+    if (status === 'translating') {
+      actions.pauseQuickTranslation();
+      return;
+    }
+    if (status === 'paused') {
+      actions.resumeQuickTranslation();
+      return;
+    }
+    if (status === 'error') {
+      actions.retryFailedQuickTranslation();
+      return;
+    }
+    actions.restoreQuickTranslation();
+  }
+
+  let quickActionLabel: string;
+  if (!hasChatModel) {
+    quickActionLabel = '配置模型';
+  } else if (!active) {
+    quickActionLabel = '翻译';
+  } else if (status === 'translating') {
+    quickActionLabel = progress > 0 ? `${progress}% 暂停` : '暂停';
+  } else if (status === 'paused') {
+    quickActionLabel = '继续';
+  } else if (status === 'error') {
+    quickActionLabel = '重试';
+  } else {
+    quickActionLabel = '恢复原文';
+  }
+
   if (!open) {
     return (
-      <button
-        type="button"
+      <div
         ref={(node) => {
           elementRef.current = node;
           if (node) fabHeightRef.current = node.offsetHeight || fabHeightRef.current;
@@ -428,16 +470,34 @@ export function QuickTranslateWidget({ page, mode, open, hasChatModel, actions }
         onLostPointerCapture={(event) => {
           if (dragRef.current) finishDrag(event);
         }}
-        onClick={openFromFab}
-        aria-haspopup="dialog"
-        aria-expanded={false}
-        aria-label="快速翻译"
-        title="快速翻译（可拖动，靠近边缘自动吸附，离开后快速自动收起）"
+        title="点击直接翻译；悬停展开更多选项；可拖动吸附边缘"
         data-quick-open="true"
       >
-        <span className="pgp-quick-fab-mark">译</span>
-        <span className="pgp-quick-fab-label">快速翻译</span>
-      </button>
+        <button
+          type="button"
+          className="pgp-quick-fab-main"
+          onClick={handleQuickAction}
+          aria-label={quickActionLabel}
+          data-quick-instant="true"
+        >
+          <span className="pgp-quick-fab-mark">
+            {status === 'translating' ? <span className="pgp-fab-spinner" /> : '译'}
+          </span>
+          <span className="pgp-quick-fab-label">{quickActionLabel}</span>
+        </button>
+        <button
+          type="button"
+          className="pgp-quick-fab-more"
+          onClick={openFromFab}
+          aria-haspopup="dialog"
+          aria-expanded={false}
+          aria-label="展开面板"
+          title="展开面板（切换双语/替换模式与更多设置）"
+          data-quick-panel-toggle="true"
+        >
+          面板
+        </button>
+      </div>
     );
   }
 

@@ -121,9 +121,9 @@ button { cursor: pointer; }
 .pgp-cc { font-size: 10px; font-weight: 800; border: 1px solid currentColor; border-radius: 3px; padding: 1px 3px; letter-spacing: -0.03em; }
 .pgp-quick-fab {
   position: fixed; right: 12px; top: 30vh; bottom: auto; z-index: 4; pointer-events: auto;
-  display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; gap: 6px;
   border: 1px solid color-mix(in srgb, var(--pgp-accent) 45%, transparent);
-  border-radius: 999px; padding: 7px 14px 7px 7px;
+  border-radius: 999px; padding: 5px 6px;
   background: linear-gradient(135deg, var(--pgp-accent), #2563eb);
   color: white; font-size: 12px; font-weight: 750; letter-spacing: 0.01em;
   box-shadow: 0 8px 26px rgba(15, 118, 110, 0.34), 0 2px 7px rgba(15, 23, 42, 0.2);
@@ -138,19 +138,42 @@ button { cursor: pointer; }
   box-shadow: 0 11px 30px rgba(15, 118, 110, 0.42), 0 2px 8px rgba(15, 23, 42, 0.22);
 }
 .pgp-quick-fab:active { transform: translateY(0); }
+.pgp-quick-fab-main {
+  display: inline-flex; align-items: center; gap: 7px;
+  border: none; background: transparent; color: inherit;
+  padding: 2px 6px 2px 2px; border-radius: 999px; font: inherit;
+  transition: background 100ms ease, padding 70ms ease, gap 70ms ease;
+}
+.pgp-quick-fab-main:hover { background: rgba(255, 255, 255, 0.16); }
+.pgp-quick-fab-more {
+  overflow: hidden; white-space: nowrap; max-width: 56px; opacity: 1;
+  border: 1px solid rgba(255, 255, 255, 0.28); background: rgba(255, 255, 255, 0.14);
+  color: white; border-radius: 999px; padding: 4px 9px; font-size: 11px; font-weight: 700;
+  transition: max-width 70ms ease, opacity 60ms ease, padding 70ms ease, border-width 70ms ease, background 100ms ease;
+}
+.pgp-quick-fab-more:hover { background: rgba(255, 255, 255, 0.26); }
 .pgp-quick-fab-label {
   overflow: hidden; white-space: nowrap; max-width: 96px; opacity: 1;
   transition: max-width 70ms ease, opacity 60ms ease;
 }
 .pgp-quick-fab[data-compact="true"] {
-  padding: 6px; gap: 0; border-radius: 14px;
+  padding: 5px; gap: 0; border-radius: 14px;
   box-shadow: 0 6px 18px rgba(15, 118, 110, 0.28), 0 1px 5px rgba(15, 23, 42, 0.18);
 }
+.pgp-quick-fab[data-compact="true"] .pgp-quick-fab-main { padding: 0; gap: 0; }
 .pgp-quick-fab[data-compact="true"] .pgp-quick-fab-label { max-width: 0; opacity: 0; }
+.pgp-quick-fab[data-compact="true"] .pgp-quick-fab-more {
+  max-width: 0; opacity: 0; padding: 0; border-width: 0; pointer-events: none;
+}
 .pgp-quick-fab-mark {
   width: 27px; height: 27px; border-radius: 8px; display: grid; place-items: center;
   background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.24);
-  font-size: 13px; font-weight: 800;
+  font-size: 13px; font-weight: 800; flex-shrink: 0;
+}
+.pgp-fab-spinner {
+  width: 13px; height: 13px; border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35); border-top-color: #ffffff;
+  animation: pgp-spin 0.7s linear infinite; display: inline-block;
 }
 .pgp-quick-panel {
   position: fixed; right: 12px; top: clamp(12px, calc(30vh - 120px), calc(100vh - 340px)); bottom: auto; z-index: 4; pointer-events: auto;
