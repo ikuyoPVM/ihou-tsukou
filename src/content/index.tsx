@@ -56,6 +56,7 @@ async function initialize(): Promise<void> {
   const store = new UiStore(createInitialUiState());
   let settings: PublicSettings | null = null;
   let selectionRequestId: string | null = null;
+  let selectionPort: chrome.runtime.Port | null = null;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingStyle: Partial<SubtitleStylePrefs> = {};
   let styleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -301,13 +302,81 @@ async function initialize(): Promise<void> {
     })();
   }
 
+  function disconnectSelectionPort(): void {
+    if (!selectionPort) return;
+    try {
+      selectionPort.disconnect();
+    } catch {
+      // Ignore already-closed port.
+    }
+    selectionPort = null;
+  }
+
   async function runSelectionTranslation(): Promise<void> {
     const current = store.get().selection;
     if (!current || current.status === 'loading') return;
+    disconnectSelectionPort();
     const requestId = `selection-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     selectionRequestId = requestId;
     const loading: SelectionView = { ...current, status: 'loading', error: undefined, translation: undefined };
     store.update({ selection: loading, trigger: null });
+
+    let streamStarted = false;
+    try {
+      const port = chrome.runtime.connect({ name: 'ihou-stream' });
+      selectionPort = port;
+      streamStarted = true;
+      let finished = false;
+      port.onMessage.addListener((message: unknown) => {
+        if (selectionRequestId !== requestId || !message || typeof message !== 'object') return;
+        const event = message as {
+          type?: string;
+          text?: string;
+          translation?: string;
+          error?: { message?: string };
+        };
+        if (event.type === 'delta' && typeof event.text === 'string') {
+          store.update({
+            selection: { ...loading, status: 'loading', translation: event.text },
+          });
+        } else if (event.type === 'done' && typeof event.translation === 'string') {
+          finished = true;
+          disconnectSelectionPort();
+          store.update({
+            selection: { ...loading, status: 'done', translation: event.translation },
+          });
+        } else if (event.type === 'error') {
+          finished = true;
+          disconnectSelectionPort();
+          store.update({
+            selection: {
+              ...loading,
+              status: 'error',
+              error: event.error?.message || '翻译失败，请重试。',
+            },
+          });
+        }
+      });
+      port.onDisconnect.addListener(() => {
+        if (selectionPort === port) selectionPort = null;
+        if (!finished && selectionRequestId === requestId) {
+          store.update({
+            selection: { ...loading, status: 'error', error: '流式连接已中断，请重试。' },
+          });
+        }
+      });
+      port.postMessage({
+        type: 'translate.selectionStream',
+        requestId,
+        text: current.source,
+        context: document.title.slice(0, 300),
+      });
+      return;
+    } catch {
+      disconnectSelectionPort();
+      if (streamStarted) return;
+    }
+
     try {
       const data = await request<TranslateBatchData>({
         type: 'translate.batch',
@@ -389,6 +458,7 @@ async function initialize(): Promise<void> {
       void runSelectionTranslation();
     },
     closeSelection: () => {
+      disconnectSelectionPort();
       if (selectionRequestId) {
         void chrome.runtime
           .sendMessage({ type: 'translate.cancel', requestId: selectionRequestId })

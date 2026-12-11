@@ -52,9 +52,15 @@ export function SelectionPopover({ trigger, selection, actions }: Props) {
             </button>
           </div>
           <div className="pgp-selection-original">{selection.source}</div>
-          {selection.status === 'loading' && (
+          {selection.status === 'loading' && !selection.translation && (
             <div className="pgp-selection-translation pgp-muted">
               <span className="pgp-spinner" /> 正在请求模型…
+            </div>
+          )}
+          {selection.status === 'loading' && selection.translation && (
+            <div className="pgp-selection-translation">
+              {selection.translation}
+              <span className="pgp-spinner" style={{ marginLeft: 6 }} />
             </div>
           )}
           {selection.status === 'done' && (

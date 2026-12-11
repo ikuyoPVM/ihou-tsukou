@@ -214,4 +214,58 @@ describe('OpenAI-compatible transport', () => {
     expect(request?.body).toContain('name="file"');
     expect(request?.body).toContain('name="model"');
   });
+
+  it('streams SSE deltas and adapts qwen-mt requests without system messages', async () => {
+    const encoder = new TextEncoder();
+    const sseFetch: typeof fetch = async (_input, init) => {
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as {
+        stream?: boolean;
+        messages?: Array<{ role: string }>;
+        translation_options?: { source_lang: string; target_lang: string };
+      };
+      if (parsed.stream) {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode('data: {"choices":[{"delta":{"content":"你好"}}]}\n\n'),
+            );
+            controller.enqueue(
+              encoder.encode('data: {"choices":[{"delta":{"content":"，世界"}}]}\n\n'),
+            );
+            controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      }
+      expect(parsed.messages?.every((m) => m.role !== 'system')).toBe(true);
+      expect(parsed.translation_options).toEqual({ source_lang: 'auto', target_lang: 'Chinese' });
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: '你好' } }] }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    };
+
+    const deltas: string[] = [];
+    const streamer = createChatProvider(model({ baseUrl }), { fetchImpl: sseFetch });
+    const streamed = await streamer.chat([{ role: 'user', content: 'Hello' }], {
+      stream: true,
+      onDelta: (d) => deltas.push(d),
+    });
+    expect(deltas).toEqual(['你好', '，世界']);
+    expect(streamed.content).toBe('你好，世界');
+
+    const qwenMt = createChatProvider(
+      model({ baseUrl, modelId: 'qwen-mt-flash', params: { enable_thinking: false } }),
+      { fetchImpl: sseFetch },
+    );
+    const mtResult = await qwenMt.chat([
+      { role: 'system', content: 'should be stripped' },
+      { role: 'user', content: 'Hello' },
+    ]);
+    expect(mtResult.content).toBe('你好');
+  });
 });

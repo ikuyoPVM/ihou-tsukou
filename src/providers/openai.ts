@@ -24,12 +24,17 @@ import {
 interface ChatApiResponse {
   choices?: Array<{
     message?: { content?: unknown };
+    delta?: { content?: unknown };
     text?: unknown;
   }>;
   usage?: {
     prompt_tokens?: number;
     completion_tokens?: number;
   };
+}
+
+export function isQwenMtModel(modelId: string): boolean {
+  return /^qwen-mt/i.test(modelId.trim());
 }
 
 interface AudioApiResponse {
@@ -88,12 +93,25 @@ export class OpenAICompatibleProvider implements ModelApiProvider, AudioApiProvi
       throw new AppError('UNSUPPORTED_PROTOCOL', '该配置不是 Chat Completions 协议，不能用于文本翻译。');
     }
     const url = resolveApiUrl(this.model.baseUrl, '/chat/completions');
+    const qwenMt = isQwenMtModel(this.model.modelId);
+    const effectiveMessages = qwenMt
+      ? messages.filter((message) => message.role !== 'system')
+      : messages;
+    const useStream = Boolean(options.stream && options.onDelta);
+    const baseParams = { ...this.model.params };
+    if (qwenMt) {
+      delete baseParams.enable_thinking;
+    }
     const body: Record<string, unknown> = {
-      ...this.model.params,
+      ...baseParams,
+      ...(options.extraBody ?? {}),
       model: this.model.modelId,
-      messages,
-      stream: false,
+      messages: effectiveMessages.length > 0 ? effectiveMessages : messages,
+      stream: useStream,
     };
+    if (qwenMt && !body.translation_options) {
+      body.translation_options = { source_lang: 'auto', target_lang: 'Chinese' };
+    }
     if (this.model.temperature !== undefined) body.temperature = this.model.temperature;
     const maxTokens = options.maxTokens ?? this.model.maxTokens;
     if (maxTokens !== undefined) {
@@ -105,7 +123,10 @@ export class OpenAICompatibleProvider implements ModelApiProvider, AudioApiProvi
         url,
         {
           method: 'POST',
-          headers: providerHeaders(this.model, { 'Content-Type': 'application/json' }),
+          headers: providerHeaders(this.model, {
+            'Content-Type': 'application/json',
+            ...(useStream ? { Accept: 'text/event-stream, application/json' } : {}),
+          }),
           body: JSON.stringify(body),
         },
         options.signal,
@@ -113,15 +134,26 @@ export class OpenAICompatibleProvider implements ModelApiProvider, AudioApiProvi
     } catch (error) {
       throw normalizeError(error);
     }
-    const raw = await readResponseText(response);
     if (!response.ok) {
+      const raw = await readResponseText(response);
       throw classifyHttpFailure(response.status, raw, this.secrets);
+    }
+    const contentType = response.headers.get('content-type') ?? '';
+    if (useStream && options.onDelta && response.body && contentType.includes('text/event-stream')) {
+      return this.readSseStream(response, options.onDelta);
+    }
+    const raw = await readResponseText(response);
+    if (useStream && options.onDelta && raw.trimStart().startsWith('data:')) {
+      return this.parseSseText(raw, options.onDelta);
     }
     const json = await parseJsonResponse<ChatApiResponse>(response, this.secrets, raw);
     const choice = json.choices?.[0];
     const content = contentToText(choice?.message?.content) ?? contentToText(choice?.text);
     if (typeof content !== 'string') {
       throw new AppError('INVALID_RESPONSE', '接口响应中没有 choices[0].message.content。请确认使用 Chat Completions 兼容接口。');
+    }
+    if (useStream && options.onDelta && content) {
+      options.onDelta(content);
     }
     return {
       content,
@@ -130,6 +162,86 @@ export class OpenAICompatibleProvider implements ModelApiProvider, AudioApiProvi
         completionTokens: json.usage?.completion_tokens,
       },
     };
+  }
+
+  private async readSseStream(
+    response: Response,
+    onDelta: (delta: string) => void,
+  ): Promise<ChatCompletionResult> {
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let content = '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          const delta = this.extractSseDelta(line);
+          if (delta) {
+            content += delta;
+            onDelta(delta);
+          }
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        for (const line of buffer.split(/\r?\n/)) {
+          const delta = this.extractSseDelta(line);
+          if (delta) {
+            content += delta;
+            onDelta(delta);
+          }
+        }
+      }
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // Ignore lock release errors.
+      }
+    }
+    if (!content) {
+      throw new AppError('INVALID_RESPONSE', '流式接口未返回有效译文内容。');
+    }
+    return { content };
+  }
+
+  private parseSseText(raw: string, onDelta: (delta: string) => void): ChatCompletionResult {
+    let content = '';
+    for (const line of raw.split(/\r?\n/)) {
+      const delta = this.extractSseDelta(line);
+      if (delta) {
+        content += delta;
+        onDelta(delta);
+      }
+    }
+    if (!content) {
+      throw new AppError('INVALID_RESPONSE', '流式接口未返回有效译文内容。');
+    }
+    return { content };
+  }
+
+  private extractSseDelta(line: string): string {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) return '';
+    const data = trimmed.slice(5).trim();
+    if (!data || data === '[DONE]') return '';
+    try {
+      const json = JSON.parse(data) as ChatApiResponse;
+      const choice = json.choices?.[0];
+      return (
+        contentToText(choice?.delta?.content) ??
+        contentToText(choice?.message?.content) ??
+        contentToText(choice?.text) ??
+        ''
+      );
+    } catch {
+      return '';
+    }
   }
 
   async listModels(signal?: AbortSignal): Promise<string[]> {
@@ -187,13 +299,13 @@ export class OpenAICompatibleProvider implements ModelApiProvider, AudioApiProvi
           model: this.model.modelId,
         };
       }
-      const result = await this.chat(
-        [
-          { role: 'system', content: 'You are a connectivity test. Follow the instruction exactly.' },
-          { role: 'user', content: 'Reply with exactly: OK' },
-        ],
-        { maxTokens: 24, signal },
-      );
+      const testMessages: ChatMessage[] = isQwenMtModel(this.model.modelId)
+        ? [{ role: 'user', content: 'Hello' }]
+        : [
+            { role: 'system', content: 'You are a connectivity test. Follow the instruction exactly.' },
+            { role: 'user', content: 'Reply with exactly: OK' },
+          ];
+      const result = await this.chat(testMessages, { maxTokens: 24, signal });
       return {
         ok: true,
         latencyMs: Date.now() - start,

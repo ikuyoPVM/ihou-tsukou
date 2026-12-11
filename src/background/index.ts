@@ -1,12 +1,12 @@
 import { LEGACY_STORAGE_KEY, STORAGE_KEY, TAB_STATE_PREFIX } from '../shared/constants';
-import { AppError } from '../shared/errors';
+import { AppError, normalizeError } from '../shared/errors';
 import { isRuntimeRequest } from '../shared/messages';
 import type { ApiResult, ContentPageSnapshot } from '../shared/types';
 import { ChromeStorageArea, SettingsRepository } from '../settings/repository';
 import { createDefaultSettings } from '../settings/defaults';
 import { TranslationCache } from '../translation/cache';
 import { TranslationService } from '../translation/service';
-import { BackgroundRouter } from './router';
+import { BackgroundRouter, isContentSender } from './router';
 import { ModelService } from './model-service';
 import { progressFromState } from './state';
 
@@ -61,18 +61,81 @@ function broadcastState(tabId: number, snapshot: ContentPageSnapshot): void {
 }
 
 chrome.runtime.onConnect.addListener((port) => {
-  if (port.name !== 'ihou-ui') return;
-  uiPorts.add(port);
-  port.onDisconnect.addListener(() => uiPorts.delete(port));
-  port.onMessage.addListener((message: unknown) => {
-    if (
-      message &&
-      typeof message === 'object' &&
-      (message as { type?: unknown }).type === 'ping'
-    ) {
-      port.postMessage({ type: 'pong' });
+  if (port.name === 'ihou-ui') {
+    uiPorts.add(port);
+    port.onDisconnect.addListener(() => uiPorts.delete(port));
+    port.onMessage.addListener((message: unknown) => {
+      if (
+        message &&
+        typeof message === 'object' &&
+        (message as { type?: unknown }).type === 'ping'
+      ) {
+        port.postMessage({ type: 'pong' });
+      }
+    });
+    return;
+  }
+  if (port.name === 'ihou-stream') {
+    if (!port.sender || !isContentSender(port.sender, chrome.runtime.id)) {
+      port.disconnect();
+      return;
     }
-  });
+    let controller: AbortController | null = null;
+    port.onDisconnect.addListener(() => {
+      controller?.abort();
+      controller = null;
+    });
+    port.onMessage.addListener((message: unknown) => {
+      if (!message || typeof message !== 'object') return;
+      const payload = message as {
+        type?: unknown;
+        requestId?: unknown;
+        text?: unknown;
+        context?: unknown;
+      };
+      if (payload.type !== 'translate.selectionStream' || typeof payload.text !== 'string') return;
+      controller?.abort();
+      const current = new AbortController();
+      controller = current;
+      const requestId =
+        typeof payload.requestId === 'string' ? payload.requestId.slice(0, 100) : `sel-${Date.now()}`;
+      void translation
+        .translateSingleStream(
+          {
+            requestId,
+            task: 'webpage',
+            text: payload.text,
+            context: typeof payload.context === 'string' ? payload.context.slice(0, 500) : undefined,
+          },
+          (accumulated) => {
+            if (current.signal.aborted) return;
+            try {
+              port.postMessage({ type: 'delta', requestId, text: accumulated });
+            } catch {
+              current.abort();
+            }
+          },
+          current.signal,
+        )
+        .then((result) => {
+          if (current.signal.aborted) return;
+          try {
+            port.postMessage({ type: 'done', requestId, translation: result.translation });
+          } catch {
+            // Port already closed.
+          }
+        })
+        .catch((error) => {
+          if (current.signal.aborted) return;
+          const normalized = normalizeError(error);
+          try {
+            port.postMessage({ type: 'error', requestId, error: normalized.toShape() });
+          } catch {
+            // Port already closed.
+          }
+        });
+    });
+  }
 });
 
 chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {

@@ -9,6 +9,9 @@ export interface ChatCompletionOptions {
   temperature?: number;
   maxTokens?: number;
   signal?: AbortSignal;
+  stream?: boolean;
+  onDelta?: (delta: string) => void;
+  extraBody?: Record<string, unknown>;
 }
 
 export interface ChatCompletionResult {

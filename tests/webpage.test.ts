@@ -321,4 +321,62 @@ describe('PageTranslator', () => {
     expect(h.translateCalls[0]).toEqual(['Visible viewport paragraph']);
     h.translator.dispose();
   });
+
+  it('defers offscreen paragraphs until scrolled into view when lazyViewport is enabled', async () => {
+    let ioCallback: IntersectionObserverCallback | null = null;
+    const observed = new Set<Element>();
+    const originalIO = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver = class {
+      constructor(cb: IntersectionObserverCallback) {
+        ioCallback = cb;
+      }
+      observe(el: Element) {
+        observed.add(el);
+      }
+      unobserve(el: Element) {
+        observed.delete(el);
+      }
+      disconnect() {
+        observed.clear();
+      }
+      takeRecords() {
+        return [];
+      }
+      readonly root = null;
+      readonly rootMargin = '';
+      readonly thresholds = [];
+    } as unknown as typeof IntersectionObserver;
+
+    try {
+      document.body.innerHTML = `
+        <p id="visible">Visible now</p>
+        <p id="far">Far offscreen</p>
+      `;
+      const visible = document.getElementById('visible')!;
+      const far = document.getElementById('far')!;
+      visible.getBoundingClientRect = () =>
+        ({ top: 80, bottom: 100, left: 0, right: 300, width: 300, height: 20, x: 0, y: 80, toJSON: () => ({}) });
+      far.getBoundingClientRect = () =>
+        ({ top: 3000, bottom: 3020, left: 0, right: 300, width: 300, height: 20, x: 0, y: 3000, toJSON: () => ({}) });
+
+      const h = harness(publicSettings({ lazyViewport: true }));
+      h.translator.start('replace');
+      await h.waitForDone();
+
+      expect(visible.textContent).toBe('译:Visible now');
+      expect(far.textContent).toBe('Far offscreen');
+      expect(observed.has(far)).toBe(true);
+
+      const trigger = ioCallback as IntersectionObserverCallback | null;
+      trigger?.(
+        [{ target: far, isIntersecting: true } as unknown as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(far.textContent).toBe('译:Far offscreen');
+      h.translator.dispose();
+    } finally {
+      globalThis.IntersectionObserver = originalIO;
+    }
+  });
 });

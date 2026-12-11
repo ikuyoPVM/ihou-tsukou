@@ -32,6 +32,7 @@ export function createDefaultSettings(): Settings {
       theme: 'system',
       autoTranslateNewContent: true,
       selectionEnabled: true,
+      lazyViewport: false,
     },
     cache: {
       maxEntries: 1500,

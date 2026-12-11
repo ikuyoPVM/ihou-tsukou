@@ -90,6 +90,7 @@ export interface UiPrefs {
   theme: ThemePreference;
   autoTranslateNewContent: boolean;
   selectionEnabled: boolean;
+  lazyViewport: boolean;
 }
 
 export interface CachePrefs {

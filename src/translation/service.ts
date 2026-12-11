@@ -9,13 +9,14 @@ import type {
 } from '../shared/types';
 import { sleep } from '../shared/utils';
 import { createChatProvider } from '../providers/factory';
+import { isQwenMtModel } from '../providers/openai';
 import type { ChatMessage, ModelApiProvider } from '../providers/types';
 import type { SettingsRepository } from '../settings/repository';
 import { taskChatModel } from '../settings/validation';
 import { buildCacheKey, TranslationCache } from './cache';
 import { parseTranslationPayload } from './parse';
 import { protectText, restoreText } from './placeholder';
-import { buildSystemPrompt, buildUserPrompt } from './prompt';
+import { buildSingleSystemPrompt, buildSystemPrompt, buildUserPrompt } from './prompt';
 import { joinTranslatedPieces, splitLongText, type TextPiece } from './segments';
 
 export interface TranslationServiceDeps {
@@ -47,6 +48,34 @@ interface TranslationOptions {
 const TARGET_CODES = new Set<string>(TARGET_LANGUAGES.map((language) => language.code));
 const MAX_REQUEST_CHUNKS = 200;
 const MAX_REQUEST_CHARS = 120_000;
+const QWEN_MT_DELIMITER = '<<<IHOU_SEG>>>';
+
+const QWEN_MT_LANGUAGES: Record<string, string> = {
+  auto: 'auto',
+  'zh-CN': 'Chinese',
+  'zh-TW': 'Traditional Chinese',
+  en: 'English',
+  ja: 'Japanese',
+  ko: 'Korean',
+  fr: 'French',
+  de: 'German',
+  es: 'Spanish',
+  ru: 'Russian',
+  pt: 'Portuguese',
+  it: 'Italian',
+  ar: 'Arabic',
+  hi: 'Hindi',
+  th: 'Thai',
+  vi: 'Vietnamese',
+  tr: 'Turkish',
+  id: 'Indonesian',
+  nl: 'Dutch',
+  pl: 'Polish',
+};
+
+function qwenMtLang(code: string): string {
+  return QWEN_MT_LANGUAGES[code] ?? 'English';
+}
 
 export class TranslationService {
   constructor(
@@ -206,6 +235,130 @@ export class TranslationService {
     };
   }
 
+  /**
+   * Stream a single text translation (used by selection popover for low-latency
+   * progressive output). Falls back cleanly if the provider ignores stream=true.
+   */
+  async translateSingleStream(
+    request: {
+      requestId: string;
+      text: string;
+      task?: TranslateBatchRequest['task'];
+      modelId?: string;
+      sourceLanguage?: string;
+      targetLanguage?: string;
+      context?: string;
+      bypassCache?: boolean;
+    },
+    onDelta: (accumulatedText: string) => void,
+    signal?: AbortSignal,
+  ): Promise<{ translation: string; modelId: string; modelName: string; cached: boolean }> {
+    const trimmed = request.text.trim();
+    if (!trimmed) throw new AppError('INVALID_REQUEST', '没有需要翻译的文本。');
+    if (trimmed.length > MAX_REQUEST_CHARS) {
+      throw new AppError('INVALID_REQUEST', '翻译文本过长，请分段翻译。');
+    }
+    if (signal?.aborted) throw new AppError('CANCELLED');
+
+    const settings = await this.repository.load();
+    this.cache.setMaxEntries(settings.cache.maxEntries);
+    await this.cache.init();
+
+    const task = request.task ?? 'webpage';
+    const model = this.resolveModel(settings, {
+      requestId: request.requestId,
+      task,
+      chunks: [trimmed],
+      modelId: request.modelId,
+    });
+    const sourceLanguage = request.sourceLanguage || settings.languages.source || 'auto';
+    const targetLanguage =
+      request.targetLanguage && TARGET_CODES.has(request.targetLanguage)
+        ? request.targetLanguage
+        : settings.languages.target;
+    if (sourceLanguage === targetLanguage) {
+      throw new AppError('INVALID_REQUEST', '源语言与目标语言相同，请选择不同的目标语言。');
+    }
+    const style = settings.translation.style;
+    const glossary = settings.translation.useGlossary ? settings.translation.glossary : [];
+    const context = [settings.translation.context.trim(), request.context?.trim().slice(0, 1000)]
+      .filter(Boolean)
+      .join('\n');
+
+    const cacheKey = buildCacheKey({
+      model,
+      text: trimmed,
+      sourceLanguage,
+      targetLanguage,
+      style,
+      customPrompt: settings.translation.customPrompt,
+      context,
+      glossary: settings.translation.glossary,
+      useGlossary: settings.translation.useGlossary,
+    });
+    if (!request.bypassCache) {
+      const cached = this.cache.get(cacheKey);
+      if (cached !== undefined) {
+        onDelta(cached);
+        return { translation: cached, modelId: model.id, modelName: model.name, cached: true };
+      }
+    }
+
+    const provider = this.deps.providerFactory?.(model) ?? createChatProvider(model);
+    const protectedText = protectText(trimmed, glossary);
+    const qwenMt = isQwenMtModel(model.modelId);
+    const messages: ChatMessage[] = qwenMt
+      ? [{ role: 'user', content: protectedText.text }]
+      : [
+          {
+            role: 'system',
+            content: buildSingleSystemPrompt({
+              sourceLanguage,
+              targetLanguage,
+              style,
+              customPrompt: settings.translation.customPrompt,
+              context,
+            }),
+          },
+          { role: 'user', content: protectedText.text },
+        ];
+    const extraBody = qwenMt
+      ? {
+          translation_options: {
+            source_lang: qwenMtLang(sourceLanguage),
+            target_lang: qwenMtLang(targetLanguage),
+          },
+        }
+      : undefined;
+
+    let rawAccumulated = '';
+    const result = await this.withRetry(
+      () => {
+        rawAccumulated = '';
+        return provider.chat(messages, {
+          signal,
+          stream: true,
+          extraBody,
+          onDelta: (delta) => {
+            rawAccumulated += delta;
+            let preview = rawAccumulated;
+            for (const replacement of protectedText.replacements) {
+              preview = preview.split(replacement.token).join(replacement.value);
+            }
+            onDelta(preview);
+          },
+        });
+      },
+      signal,
+    );
+    const restored = restoreText(result.content.trim(), protectedText).trim();
+    if (!restored) throw new AppError('INVALID_RESPONSE', '模型返回了空译文。');
+    this.cache.set(cacheKey, restored);
+    await this.cache.persist();
+    onDelta(restored);
+    return { translation: restored, modelId: model.id, modelName: model.name, cached: false };
+  }
+
   private resolveModel(
     settings: Awaited<ReturnType<SettingsRepository['load']>>,
     request: TranslateBatchRequest,
@@ -237,21 +390,59 @@ export class TranslationService {
       const protectedText = protectText(item.text, options.glossary);
       return { id: ids[index]!, text: protectedText.text, protectedText };
     });
-    const messages: ChatMessage[] = [
-      { role: 'system', content: buildSystemPrompt() },
-      {
-        role: 'user',
-        content: buildUserPrompt(
-          segments.map((segment) => ({ id: segment.id, text: segment.text })),
-          options,
-        ),
-      },
-    ];
+    const qwenMt = isQwenMtModel(provider.model.modelId);
+    const messages: ChatMessage[] = qwenMt
+      ? [
+          {
+            role: 'user',
+            content:
+              segments.length === 1
+                ? segments[0]!.text
+                : segments.map((segment) => segment.text).join(`\n${QWEN_MT_DELIMITER}\n`),
+          },
+        ]
+      : [
+          { role: 'system', content: buildSystemPrompt() },
+          {
+            role: 'user',
+            content: buildUserPrompt(
+              segments.map((segment) => ({ id: segment.id, text: segment.text })),
+              options,
+            ),
+          },
+        ];
+    const extraBody = qwenMt
+      ? {
+          translation_options: {
+            source_lang: qwenMtLang(options.sourceLanguage),
+            target_lang: qwenMtLang(options.targetLanguage),
+          },
+        }
+      : undefined;
     try {
       const content = await this.withRetry(
-        () => provider.chat(messages, { signal }),
+        () => provider.chat(messages, { signal, extraBody }),
         signal,
       );
+      if (qwenMt) {
+        const parts =
+          segments.length === 1
+            ? [content.content.trim()]
+            : content.content.split(/\s*<<<IHOU_SEG>>>\s*/).map((part) => part.trim());
+        if (parts.length !== items.length) {
+          throw new AppError('INVALID_RESPONSE', '专用翻译模型返回分段数量不一致。');
+        }
+        const result = new Map<string, string>();
+        parts.forEach((text, index) => {
+          const item = items[index];
+          const segment = segments[index];
+          if (!item || !segment) throw new AppError('INVALID_RESPONSE');
+          const restored = restoreText(text, segment.protectedText);
+          if (!restored.trim()) throw new AppError('INVALID_RESPONSE', '模型返回了空译文。');
+          result.set(item.workId, restored);
+        });
+        return result;
+      }
       const parsed = parseTranslationPayload(content.content, ids);
       const result = new Map<string, string>();
       parsed.forEach((entry, index) => {

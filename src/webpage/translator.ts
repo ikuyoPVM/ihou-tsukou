@@ -53,6 +53,9 @@ export class PageTranslator {
   private queue: BatchJob[] = [];
   private roots = new Set<Node>();
   private observer: MutationObserver | null = null;
+  private intersectionObserver: IntersectionObserver | null = null;
+  private observedElements = new Map<Element, Set<TextRecord>>();
+  private lazyBypassCache = false;
   private activeRequestIds = new Set<string>();
   private processing = new Set<TextRecord>();
   private workers = 0;
@@ -187,6 +190,7 @@ export class PageTranslator {
     this.queue = [];
     this.observer?.disconnect();
     this.observer = null;
+    this.disconnectIntersectionObserver();
     if (this.scanTimer !== null) clearTimeout(this.scanTimer);
     this.scanTimer = null;
     for (const record of this.records.values()) this.restoreRecord(record);
@@ -255,6 +259,7 @@ export class PageTranslator {
     this.generation += 1;
     this.observer?.disconnect();
     this.observer = null;
+    this.disconnectIntersectionObserver();
     if (this.scanTimer !== null) clearTimeout(this.scanTimer);
     this.activeRequestIds.clear();
     this.queue = [];
@@ -264,6 +269,7 @@ export class PageTranslator {
   private resetSession(): void {
     this.generation += 1;
     this.maxConcurrency = TRANSLATION_CONCURRENCY;
+    this.disconnectIntersectionObserver();
     this.queue = [];
     this.records.clear();
     this.processing.clear();
@@ -482,26 +488,113 @@ export class PageTranslator {
     }
 
     if (hasLayoutMetrics && viewport.length > 0) {
-      offscreen.sort((a, b) => a.distance - b.distance);
       const viewportJobs = this.packRecords(
         viewport,
         bypassCache,
         VIEWPORT_JOB_MAX_ITEMS,
         VIEWPORT_JOB_MAX_CHARS,
       );
-      const offscreenJobs = this.packRecords(
-        offscreen.map((entry) => entry.record),
-        bypassCache,
-        JOB_MAX_ITEMS,
-        JOB_MAX_CHARS,
-      );
       // Prepend viewport jobs so visible text paints first.
       this.queue.unshift(...viewportJobs);
-      this.queue.push(...offscreenJobs);
+
+      if (this.settings?.ui.lazyViewport && typeof IntersectionObserver !== 'undefined') {
+        this.lazyBypassCache = bypassCache;
+        this.observeOffscreenRecords(offscreen.map((entry) => entry.record));
+      } else {
+        offscreen.sort((a, b) => a.distance - b.distance);
+        const offscreenJobs = this.packRecords(
+          offscreen.map((entry) => entry.record),
+          bypassCache,
+          JOB_MAX_ITEMS,
+          JOB_MAX_CHARS,
+        );
+        this.queue.push(...offscreenJobs);
+      }
+    } else if (
+      hasLayoutMetrics &&
+      this.settings?.ui.lazyViewport &&
+      typeof IntersectionObserver !== 'undefined'
+    ) {
+      this.lazyBypassCache = bypassCache;
+      this.observeOffscreenRecords(offscreen.map((entry) => entry.record));
     } else {
       this.queue.push(...this.packRecords(pending, bypassCache, JOB_MAX_ITEMS, JOB_MAX_CHARS));
     }
     this.pump();
+  }
+
+  private ensureIntersectionObserver(): IntersectionObserver | null {
+    if (this.intersectionObserver) return this.intersectionObserver;
+    if (typeof IntersectionObserver === 'undefined') return null;
+    this.intersectionObserver = new IntersectionObserver(
+      (entries) => {
+        if (!this.active || this.paused) return;
+        const ready: TextRecord[] = [];
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const el = entry.target;
+          this.intersectionObserver?.unobserve(el);
+          const group = this.observedElements.get(el);
+          this.observedElements.delete(el);
+          if (!group) continue;
+          for (const record of group) {
+            if (record.status === 'pending' && record.node.isConnected) {
+              ready.push(record);
+            }
+          }
+        }
+        if (ready.length > 0) {
+          this.status = 'translating';
+          this.lastMessage = undefined;
+          const jobs = this.packRecords(
+            ready,
+            this.lazyBypassCache,
+            VIEWPORT_JOB_MAX_ITEMS,
+            VIEWPORT_JOB_MAX_CHARS,
+          );
+          this.queue.unshift(...jobs);
+          this.pump();
+          this.emit();
+        }
+      },
+      { rootMargin: '400px 0px' },
+    );
+    return this.intersectionObserver;
+  }
+
+  private observeOffscreenRecords(records: TextRecord[]): void {
+    const observer = this.ensureIntersectionObserver();
+    if (!observer) {
+      this.queue.push(...this.packRecords(records, this.lazyBypassCache, JOB_MAX_ITEMS, JOB_MAX_CHARS));
+      return;
+    }
+    const unobservable: TextRecord[] = [];
+    for (const record of records) {
+      if (record.status !== 'pending') continue;
+      const el = record.node.parentElement;
+      if (!el) {
+        unobservable.push(record);
+        continue;
+      }
+      let bucket = this.observedElements.get(el);
+      if (!bucket) {
+        bucket = new Set<TextRecord>();
+        this.observedElements.set(el, bucket);
+        observer.observe(el);
+      }
+      bucket.add(record);
+    }
+    if (unobservable.length > 0) {
+      this.queue.push(
+        ...this.packRecords(unobservable, this.lazyBypassCache, JOB_MAX_ITEMS, JOB_MAX_CHARS),
+      );
+    }
+  }
+
+  private disconnectIntersectionObserver(): void {
+    this.intersectionObserver?.disconnect();
+    this.intersectionObserver = null;
+    this.observedElements.clear();
   }
 
   private pump(): void {

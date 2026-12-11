@@ -31,6 +31,7 @@ export function GeneralPanel({
   const [theme, setTheme] = useState<ThemePreference>(settings.ui.theme);
   const [autoTranslate, setAutoTranslate] = useState(settings.ui.autoTranslateNewContent);
   const [selectionEnabled, setSelectionEnabled] = useState(settings.ui.selectionEnabled);
+  const [lazyViewport, setLazyViewport] = useState(settings.ui.lazyViewport);
   const [cacheMaxEntries, setCacheMaxEntries] = useState(String(settings.cache.maxEntries));
   const [saving, setSaving] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -39,6 +40,7 @@ export function GeneralPanel({
     setTheme(settings.ui.theme);
     setAutoTranslate(settings.ui.autoTranslateNewContent);
     setSelectionEnabled(settings.ui.selectionEnabled);
+    setLazyViewport(settings.ui.lazyViewport);
     setCacheMaxEntries(String(settings.cache.maxEntries));
   }, [settings]);
 
@@ -54,7 +56,7 @@ export function GeneralPanel({
       await request<PublicSettings>({
         type: 'settings.updatePrefs',
         patch: {
-          ui: { theme, autoTranslateNewContent: autoTranslate, selectionEnabled },
+          ui: { theme, autoTranslateNewContent: autoTranslate, selectionEnabled, lazyViewport },
           cache: { maxEntries },
         },
       });
@@ -185,6 +187,19 @@ export function GeneralPanel({
               type="checkbox"
               checked={selectionEnabled}
               onChange={(event) => setSelectionEnabled(event.target.checked)}
+            />
+          </label>
+          <label className="setting-row">
+            <span>
+              <strong>仅翻译可视区域（滚动按需翻译）</strong>
+              <span className="field-hint">
+                开启后只翻译当前屏幕及上下 400px 预加载区域，滚动到哪里就翻译到哪里；速度更快且更省 Token。
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={lazyViewport}
+              onChange={(event) => setLazyViewport(event.target.checked)}
             />
           </label>
         </div>

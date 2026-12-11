@@ -277,6 +277,7 @@ export function normalizeSettings(raw: unknown): Settings {
       theme: normalizeTheme(rawUi.theme),
       autoTranslateNewContent: rawUi.autoTranslateNewContent !== false,
       selectionEnabled: rawUi.selectionEnabled !== false,
+      lazyViewport: rawUi.lazyViewport === true,
     },
     cache: {
       maxEntries: Math.round(clampNumber(rawCache.maxEntries, defaults.cache.maxEntries, 0, 5000)),
@@ -331,6 +332,9 @@ export function mergePrefs(settings: Settings, patch: unknown): Settings {
     }
     if (typeof patch.ui.selectionEnabled === 'boolean') {
       next.ui.selectionEnabled = patch.ui.selectionEnabled;
+    }
+    if (typeof patch.ui.lazyViewport === 'boolean') {
+      next.ui.lazyViewport = patch.ui.lazyViewport;
     }
   }
   if (isPlainObject(patch.cache)) {
