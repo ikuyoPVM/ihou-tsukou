@@ -70,6 +70,7 @@ export interface UiActions {
   retryFailedSubtitles(): void;
   stopSubtitles(): void;
   startLiveCaptions(): void;
+  quickToggleSubtitles(): void;
   startAsr(): void;
   stopAsr(): void;
   setSubtitleMode(mode: SubtitleDisplayMode): void;

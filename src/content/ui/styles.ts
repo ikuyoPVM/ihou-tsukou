@@ -159,8 +159,9 @@ button { cursor: pointer; }
 .pgp-quick-fab-badge[data-kind="done"] { background: #10b981; }
 .pgp-quick-fab-badge[data-kind="reset"] { background: #0284c7; font-size: 11px; }
 .pgp-quick-fab-more {
+  position: relative;
   display: inline-flex; align-items: center; justify-content: center;
-  overflow: hidden; width: 39px; height: 39px; max-height: 39px; opacity: 1;
+  overflow: visible; width: 39px; height: 39px; max-height: 39px; opacity: 1;
   transform: translateY(0) scale(1);
   border: 1px solid var(--pgp-border); background: var(--pgp-bg);
   color: var(--pgp-text); border-radius: 14px; padding: 0;
@@ -179,7 +180,7 @@ button { cursor: pointer; }
 }
 .pgp-quick-fab-more-icon { font-size: 15px; line-height: 1; }
 .pgp-quick-fab[data-compact="true"] .pgp-quick-fab-more {
-  height: 0; max-height: 0; opacity: 0; padding: 0; border-width: 0;
+  overflow: hidden; height: 0; max-height: 0; opacity: 0; padding: 0; border-width: 0;
   pointer-events: none; transform: translateY(-6px) scale(0.9);
 }
 .pgp-quick-fab-mark {

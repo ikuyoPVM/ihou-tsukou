@@ -569,6 +569,33 @@ async function initialize(): Promise<void> {
         showToast('error', normalizeError(error).message);
       }
     },
+    quickToggleSubtitles: () => {
+      const current = subtitleController.getState();
+      if (current.enabled || current.asrRunning) {
+        void subtitleController.toggleEnabled(false).catch((error) => {
+          showToast('error', normalizeError(error).message);
+        });
+        return;
+      }
+      if (subtitleController.hasLiveCaptionPlayer()) {
+        try {
+          subtitleController.startLiveCaptions();
+          return;
+        } catch (error) {
+          showToast('error', normalizeError(error).message);
+          return;
+        }
+      }
+      if (current.canUseAsr) {
+        void subtitleController.startAsr().catch((error) => {
+          showToast('error', normalizeError(error).message);
+        });
+        return;
+      }
+      void subtitleController.toggleEnabled(true).catch((error) => {
+        showToast('error', normalizeError(error).message);
+      });
+    },
     startAsr: () => {
       void subtitleController.startAsr().catch((error) => {
         showToast('error', normalizeError(error).message);

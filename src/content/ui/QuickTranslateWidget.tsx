@@ -140,6 +140,8 @@ export function QuickTranslateWidget({ page, subtitle, mode, open, hasChatModel,
   const [dragging, setDragging] = useState(false);
   const [compact, setCompact] = useState(true);
   const [hovering, setHovering] = useState(false);
+  const [hoveringMain, setHoveringMain] = useState(false);
+  const [hoveringCc, setHoveringCc] = useState(false);
   const elementRef = useRef<HTMLElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const suppressClickRef = useRef(false);
@@ -408,6 +410,8 @@ export function QuickTranslateWidget({ page, subtitle, mode, open, hasChatModel,
 
   function handlePointerLeave(): void {
     setHovering(false);
+    setHoveringMain(false);
+    setHoveringCc(false);
   }
 
   function handleQuickAction(): void {
@@ -455,14 +459,18 @@ export function QuickTranslateWidget({ page, subtitle, mode, open, hasChatModel,
 
   const showDoneBadge = active && status === 'done';
   const hasVideo = Boolean(subtitle && subtitle.videoCount > 0);
+  const subtitleActive = Boolean(subtitle?.enabled || subtitle?.asrRunning);
+  const subtitleStarting = Boolean(
+    subtitleActive && subtitle?.translating && (subtitle?.translatedCount ?? 0) === 0,
+  );
   const currentSide: DockSide = fabDock?.side ?? 'right';
 
-  function openSubtitleFromFab(): void {
+  function handleQuickSubtitleAction(): void {
     if (suppressClickRef.current) {
       suppressClickRef.current = false;
       return;
     }
-    actions.openPanel(true);
+    actions.quickToggleSubtitles();
   }
 
   if (!open) {
@@ -492,6 +500,8 @@ export function QuickTranslateWidget({ page, subtitle, mode, open, hasChatModel,
           type="button"
           className="pgp-quick-fab-main"
           onClick={handleQuickAction}
+          onPointerEnter={() => setHoveringMain(true)}
+          onPointerLeave={() => setHoveringMain(false)}
           aria-label={quickActionLabel}
           title={quickActionLabel}
           data-quick-instant="true"
@@ -502,10 +512,10 @@ export function QuickTranslateWidget({ page, subtitle, mode, open, hasChatModel,
           {showDoneBadge && (
             <span
               className="pgp-quick-fab-badge"
-              data-kind={hovering ? 'reset' : 'done'}
+              data-kind={hoveringMain ? 'reset' : 'done'}
               aria-hidden="true"
             >
-              {hovering ? '⟳' : '✓'}
+              {hoveringMain ? '⟳' : '✓'}
             </span>
           )}
         </button>
@@ -513,13 +523,28 @@ export function QuickTranslateWidget({ page, subtitle, mode, open, hasChatModel,
           <button
             type="button"
             className="pgp-quick-fab-more pgp-quick-fab-cc"
-            data-active={Boolean(subtitle?.enabled)}
-            onClick={openSubtitleFromFab}
-            aria-label="视频字幕翻译"
-            title={subtitle?.enabled ? '视频字幕已开启（点击打开字幕面板）' : '打开视频字幕翻译面板'}
+            data-active={subtitleActive}
+            onClick={handleQuickSubtitleAction}
+            onPointerEnter={() => setHoveringCc(true)}
+            onPointerLeave={() => setHoveringCc(false)}
+            aria-label={subtitleActive ? '关闭视频字幕翻译' : '开始视频语音/字幕翻译'}
+            title={subtitleActive ? '点击关闭视频字幕翻译' : '点击开始视频语音/字幕实时翻译'}
             data-quick-subtitle-toggle="true"
           >
-            <span className="pgp-cc">CC</span>
+            {subtitleStarting ? (
+              <span className="pgp-spinner" />
+            ) : (
+              <span className="pgp-cc">CC</span>
+            )}
+            {subtitleActive && !subtitleStarting && (
+              <span
+                className="pgp-quick-fab-badge"
+                data-kind={hoveringCc ? 'reset' : 'done'}
+                aria-hidden="true"
+              >
+                {hoveringCc ? '⟳' : '✓'}
+              </span>
+            )}
           </button>
         )}
         <button
@@ -529,7 +554,7 @@ export function QuickTranslateWidget({ page, subtitle, mode, open, hasChatModel,
           aria-haspopup="dialog"
           aria-expanded={false}
           aria-label="展开面板"
-          title="展开完整面板（切换双语/替换模式与更多设置）"
+          title="展开完整面板（网页翻译与视频字幕设置）"
           data-quick-panel-toggle="true"
         >
           <span className="pgp-quick-fab-more-icon">⚙</span>
@@ -649,6 +674,18 @@ export function QuickTranslateWidget({ page, subtitle, mode, open, hasChatModel,
           设置
         </button>
       </div>
+
+      {hasVideo && (
+        <button
+          type="button"
+          className="pgp-btn pgp-btn-block pgp-quick-secondary"
+          onClick={() => actions.openPanel(true)}
+          data-quick-open-subtitle-panel="true"
+        >
+          <span className="pgp-cc">CC</span>
+          视频字幕设置{subtitleActive ? '（已开启）' : ''}
+        </button>
+      )}
 
       {active && (page?.failed ?? 0) > 0 && (
         <button
