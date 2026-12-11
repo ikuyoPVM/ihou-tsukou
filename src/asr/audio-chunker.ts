@@ -159,11 +159,12 @@ export class AudioChunker {
     }
     this.pcm = [];
     this.bufferedSamples = 0;
-    const wav = encodePcm16Wav(merged, this.targetRate);
     const endTime = this.video.currentTime;
     const startTime = this.segmentStart;
     this.segmentStart = endTime;
     if (endTime <= startTime) return;
+    if (computeRms(merged) < 0.0015) return;
+    const wav = encodePcm16Wav(merged, this.targetRate);
     const buffer = wav.buffer.slice(wav.byteOffset, wav.byteOffset + wav.byteLength) as ArrayBuffer;
     try {
       this.options.onChunk({
@@ -176,6 +177,16 @@ export class AudioChunker {
       this.options.onError?.(error instanceof Error ? error : new Error(String(error)));
     }
   }
+}
+
+export function computeRms(samples: Float32Array): number {
+  if (samples.length === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < samples.length; i += 1) {
+    const v = samples[i] ?? 0;
+    sum += v * v;
+  }
+  return Math.sqrt(sum / samples.length);
 }
 
 export function resampleLinear(input: Float32Array, fromRate: number, toRate: number): Float32Array {

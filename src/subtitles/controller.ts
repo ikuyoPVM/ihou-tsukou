@@ -84,6 +84,8 @@ export class SubtitleController {
   private asrChunker: AudioChunker | null = null;
   private asrQueue: Promise<void> = Promise.resolve();
   private asrGeneration = 0;
+  private liveAsrCue: SubtitleCue | null = null;
+  private liveAsrAt = 0;
   private modelName: string | undefined;
   private lastError: AppErrorShape | null = null;
   private lastMessage: string | undefined;
@@ -196,7 +198,7 @@ export class SubtitleController {
       mode: this.settings?.subtitle.style.mode ?? 'bilingual',
       canUseAsr,
       asrNote: canUseAsr
-        ? '实验性功能：按 8 秒音频块识别，时间轴为近似值；仅对允许 captureStream 的非 DRM 视频生效。'
+        ? '实时语音识别：按 4 秒音频块识别并实时上屏；仅对允许 captureStream 的非 DRM 视频生效。'
         : usesAudioModel
           ? audioCapability?.message ?? '当前视频无法确认可访问音频。'
           : '未配置语音识别模型；可先导入 SRT/VTT 或使用原生字幕。',
@@ -530,13 +532,13 @@ export class SubtitleController {
     this.asrRunning = true;
     this.translating = false;
     this.lastError = null;
-    this.lastMessage = '正在捕获音频：请播放视频。识别按约 8 秒分块，时间轴为近似值。';
+    this.lastMessage = '正在捕获音频：请播放视频。识别按约 4 秒分块并实时显示译文。';
     this.asrGeneration += 1;
     const generation = this.asrGeneration;
     this.startSync();
     this.emit();
     const chunker = new AudioChunker(video, {
-      chunkSeconds: 8,
+      chunkSeconds: 4,
       targetSampleRate: 16_000,
       onChunk: (chunk) => {
         this.asrQueue = this.asrQueue
@@ -594,6 +596,8 @@ export class SubtitleController {
   private teardownAsr(): void {
     this.asrGeneration += 1;
     this.asrRunning = false;
+    this.liveAsrCue = null;
+    this.liveAsrAt = 0;
     for (const requestId of this.requestIds) this.deps.cancel(requestId);
     this.requestIds.clear();
     const video = this.selectedVideo();
@@ -631,6 +635,8 @@ export class SubtitleController {
     };
     session.cues.push(cue);
     session.cues.sort((a, b) => a.start - b.start || a.end - b.end);
+    this.liveAsrCue = cue;
+    this.liveAsrAt = Date.now();
     this.lastMessage = `识别到 ${session.cues.length} 条语音字幕，正在翻译…`;
     this.syncOverlay(true);
     this.emit();
@@ -647,6 +653,8 @@ export class SubtitleController {
         cue.translation = translated;
         cue.status = 'translated';
         this.modelName = result.modelName || this.modelName;
+        this.liveAsrCue = cue;
+        this.liveAsrAt = Date.now();
       } else {
         cue.status = 'failed';
       }
@@ -947,7 +955,17 @@ export class SubtitleController {
       return;
     }
     const time = video.currentTime;
-    const active = findActiveCues(session.cues, time);
+    let active = findActiveCues(session.cues, time);
+    // Live ASR cues arrive after their recorded [start, end] window has already
+    // passed; keep showing the most recent ASR cue during live playback.
+    if (
+      active.length === 0 &&
+      session.source === 'asr' &&
+      this.liveAsrCue &&
+      Date.now() - this.liveAsrAt < 12_000
+    ) {
+      active = [this.liveAsrCue];
+    }
     const targetLanguage = this.settings?.languages.target ?? 'zh-CN';
     const mode = this.settings?.subtitle.style.mode ?? 'bilingual';
     const style = this.settings?.subtitle.style ?? {
